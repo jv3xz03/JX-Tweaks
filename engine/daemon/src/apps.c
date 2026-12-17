@@ -13,10 +13,10 @@ By Jv3xz0
 #include <sys/syscall.h>
 #include <unistd.h>
 
-enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, listLen = 4096, procsLen = 8192 };
+enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, maxCloses = 3, namesLen = 240, listLen = 4096, procsLen = 8192 };
 enum { moderateSomePct = 5, highSomePct = 10, criticalFullPct = 10 };
 static char closed[maxClosed][pkgLen];
-static int nClosed;
+static int closes[maxClosed], nClosed;
 static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
 static long oldIo;
 
@@ -72,10 +72,29 @@ int memLevel(void) {
   return some >= highSomePct ? 2 : some >= moderateSomePct;
 }
 
-static int wasClosed(const char *pkg) {
+static int closedSlot(const char *pkg) {
   for (int i = 0; i < nClosed; i++)
-    if (!strcmp(closed[i], pkg)) return 1;
-  return 0;
+    if (!strcmp(closed[i], pkg)) return i;
+  return -1;
+}
+
+static void countClose(const char *pkg) {
+  int i = closedSlot(pkg);
+  if (i < 0) {
+    if (nClosed >= maxClosed) return;
+    i = nClosed++;
+    snprintf(closed[i], pkgLen, "%s", pkg);
+    closes[i] = 0;
+  }
+  closes[i]++;
+}
+
+static void logClosed(char names[][pkgLen], int n, double avail, double total) {
+  char text[namesLen] = "";
+  size_t len = 0;
+  for (int i = 0; i < n && len < sizeof text; i++)
+    len += (size_t)snprintf(text + len, sizeof text - len, " %s", names[i]);
+  logSuccess("low memory (%.0f of %.0f MB free): closing %d background apps:%s", avail, total, n, text);
 }
 
 static int memoryTight(double *avail, double *total) {
@@ -103,7 +122,8 @@ static void sweep(const Ctx *c, int atStart) {
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
   while (n < maxClose && nextApp(&p, pkg, sizeof pkg, 0)) {
-    int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || wasClosed(pkg);
+    int slot = closedSlot(pkg);
+    int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || (slot >= 0 && closes[slot] >= maxCloses);
     for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], pkg);
     if (seen) continue;
     snprintf(names[n], pkgLen, "%s", pkg);
@@ -111,8 +131,8 @@ static void sweep(const Ctx *c, int atStart) {
     n++;
   }
   av[4 + n] = NULL;
-  if (n && !shRun(av, 3000, NULL, 0)) logSuccess("low memory (%.0f of %.0f MB free): closing %d background apps", avail, total, n);
-  for (int i = 0; i < n && nClosed < maxClosed; i++) memcpy(closed[nClosed++], names[i], pkgLen);
+  if (n && !shRun(av, 3000, NULL, 0)) logClosed(names, n, avail, total);
+  for (int i = 0; i < n; i++) countClose(names[i]);
   if (atStart && !listed(list, "com.android.vending") && !shRun(stop, 3000, NULL, 0)) logSuccess("Play Store stopped for this game");
 }
 

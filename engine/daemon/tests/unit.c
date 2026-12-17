@@ -1088,7 +1088,11 @@ static void testMemoryRelief(void) {
   testLogHas("closing 1 background apps");
   int closes = testLogCount("closing 1 background apps");
   appsRelieve(&c);
-  check(testLogCount("closing 1 background apps") == closes, "restarted apps are not closed twice");
+  check(testLogCount("closing 1 background apps") == closes + 1, "restarted app is closed again");
+  appsRelieve(&c);
+  appsRelieve(&c);
+  check(testLogCount("closing 1 background apps") == closes + 2, "one app is closed three times at most");
+  testLogHas("com.example.other");
   put("/proc/pressure/memory", "some avg10=40.00 avg60=0 avg300=0 total=1\nfull avg10=20.00 avg60=0 avg300=0 total=1\n");
   check(memLevel() == 3 && !appsRelieve(&c), "critical pressure leaves reclaim to Android");
   appsRelease();
