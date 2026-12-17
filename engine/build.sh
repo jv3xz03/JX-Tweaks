@@ -30,7 +30,7 @@ usage() {
 }
 
 checkVersion() {
-  grep -q "jxVersion \"$version\"" "$daemonDir/src/jx.h" || fail "jxVersion in jx.h does not match module.prop version $version"
+  grep -Fq "jxVersion \"$version\"" "$daemonDir/src/jx.h" || fail "jxVersion in jx.h does not match module.prop version $version"
 }
 
 cleanBin() {

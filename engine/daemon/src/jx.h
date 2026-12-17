@@ -13,7 +13,7 @@ By Jv3xz0
 #include <stdint.h>
 
 #ifndef jxVersion
-#define jxVersion "V1"
+#define jxVersion "V1.1"
 #endif
 
 enum {
