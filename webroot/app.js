@@ -239,7 +239,7 @@ By Jv3xz0
     const model = info.model || dev.model;
     const kernelInfo = info.kernelInfo || '';
     const kernel = info.kernel || (kernelInfo.match(/Linux version ([^\s]+)/) || [])[1];
-    return '<div class="homeBanner"><img src="banner.png" alt="JX Tweaks character artwork"><div class="bannerDetails"><strong>JX Tweaks <span>(V1)</span></strong><span class="bannerApplied">😋 Tweaks Applied</span></div></div>' + homeGroup('', [
+    return '<div class="homeBanner"><img src="banner.png" alt="JX Tweaks character artwork"><div class="bannerDetails"><strong>JX Tweaks <span>(' + esc(info.moduleVersion || 'Unknown') + ')</span></strong><span class="bannerApplied">😋 Tweaks Applied</span></div></div>' + homeGroup('', [
       ['Device', model], ['Kernel', kernel], ['Fingerprint', info.fingerprint],
       ['SoC', dev.socName || info.soc], ['Android SDK', info.sdk]
     ]) + '<a class="supportCard" href="https://discord.gg/RWKGww3VzW" target="_blank" rel="noopener noreferrer" aria-label="Support Me by joining our Discord community">' +
@@ -539,6 +539,17 @@ By Jv3xz0
       Object.assign(state.info, parseInfo((await exec(profilerCmd + ' ' + kind)).stdout));
     } catch (e) {
       delete state.info.thermal;
+    }
+    if (state.tab === 'home') drawHome();
+  }
+
+  async function loadModuleVersion() {
+    if (!hostAvailable()) return;
+    try {
+      const result = await exec("sed -n 's/^version=//p' " + modDir + '/module.prop');
+      state.info.moduleVersion = result.stdout.trim();
+    } catch (e) {
+      state.info.moduleVersion = '';
     }
     if (state.tab === 'home') drawHome();
   }
@@ -909,7 +920,7 @@ By Jv3xz0
     }, { passive: true });
     if (!hostAvailable()) { state.homeLoaded = true; state.homeHandoffDone = true; state.statusLoaded = true; state.analysisHandoffDone = true; }
     drawHome();
-    Promise.allSettled([hostAvailable() ? refreshStatus() : Promise.resolve(), loadInfo('device'), loadInfo('live')]).then(() => {
+    Promise.allSettled([hostAvailable() ? refreshStatus() : Promise.resolve(), loadInfo('device'), loadInfo('live'), loadModuleVersion()]).then(() => {
       state.homeLoaded = true;
       drawHome();
     });

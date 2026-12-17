@@ -62,5 +62,8 @@ These terms may be updated. The date at the top shows the latest version. Contin
 ## 12. Contact
 
 Author: Jv3xz0
+- Discord
+`@jv3xz0`
 
-Contact: `[add contact email or issue tracker URL here]`
+- Gmail
+`johnvincent.orcullo11@gmail.com`
