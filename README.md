@@ -13,6 +13,8 @@ Current version: **V1**. Author: Jv3xz0.
 The latest downloadable release is available here:
 
 **https://jxpanel.vercel.app/files/jx-tweaks/latest**
+or
+**https://jxpanel.vercel.app/modules**
 
 Flash the downloaded zip in your root manager. Only download from this link or from builds you compiled yourself from this repository.
 
