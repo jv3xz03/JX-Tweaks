@@ -1,0 +1,173 @@
+/*
+apps.c
+
+By Jv3xz0
+*/
+
+#include "jx.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, listLen = 4096, procsLen = 8192 };
+enum { moderateSomePct = 5, highSomePct = 10, criticalFullPct = 10 };
+static char closed[maxClosed][pkgLen];
+static int nClosed;
+static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
+static long oldIo;
+
+static int listed(const char *list, const char *pkg) {
+  size_t n = strlen(pkg);
+  for (const char *p = list; (p = strstr(p, pkg)); p += n)
+    if ((p == list || p[-1] == '\n') && (!p[n] || p[n] == '\n' || p[n] == '\r')) return 1;
+  return 0;
+}
+
+static void readList(const Ctx *c, char *out, size_t n) {
+  char path[256];
+  snprintf(path, sizeof path, "%s/notifList.txt", c->dataDir);
+  if (fsReadReal(path, out, n) <= 0) out[0] = 0;
+}
+
+static int isSkipped(long pid) {
+  for (int i = 0; i < nSkipped; i++)
+    if (skipped[i] == pid) return 1;
+  return 0;
+}
+
+static long nextApp(char **p, char *pkg, size_t n, int useSkip) {
+  while (**p) {
+    char *e, path[48], cmd[pkgLen];
+    long pid = strtol(*p, &e, 10);
+    if (e == *p) return 0;
+    *p = e + strspn(e, "\n");
+    if (useSkip && isSkipped(pid)) continue;
+    snprintf(path, sizeof path, "/proc/%ld/cmdline", pid);
+    if (fsRead(path, cmd, sizeof cmd) <= 0) continue;
+    cmd[strcspn(cmd, ":\n")] = 0;
+    if (!strchr(cmd, '.') || !pkgValid(cmd)) continue;
+    snprintf(pkg, n, "%s", cmd);
+    return pid;
+  }
+  return 0;
+}
+
+static double memField(const char *text, const char *key) {
+  const char *p = strstr(text, key);
+  return p ? strtod(p + strlen(key), NULL) / 1024.0 : 0;
+}
+
+int memLevel(void) {
+  char psi[256] = "";
+  const char *p;
+  double some = 0, full = 0;
+  if (fsRead("/proc/pressure/memory", psi, sizeof psi) <= 0) return 0;
+  sscanf(psi, "some avg10=%lf", &some);
+  if ((p = strstr(psi, "full avg10="))) full = strtod(p + 11, NULL);
+  if (full >= criticalFullPct) return 3;
+  return some >= highSomePct ? 2 : some >= moderateSomePct;
+}
+
+static int wasClosed(const char *pkg) {
+  for (int i = 0; i < nClosed; i++)
+    if (!strcmp(closed[i], pkg)) return 1;
+  return 0;
+}
+
+static int memoryTight(double *avail, double *total) {
+  char buf[2048];
+  double need;
+  if (fsRead("/proc/meminfo", buf, sizeof buf) <= 0) return 0;
+  *total = memField(buf, "MemTotal:");
+  *avail = memField(buf, "MemAvailable:");
+  need = *total <= 4608 ? *total * 0.5 : *total <= 8192 ? *total * 0.35 : 2048;
+  return *avail > 0 && (*avail < need || memLevel() >= 1);
+}
+
+static void sweep(const Ctx *c, int atStart) {
+  static char list[listLen], buf[procsLen], names[maxClose][pkgLen];
+  char *av[maxClose + 5] = { "sh", "-c", "for p; do cmd activity kill \"$p\"; done > /dev/null 2>&1 &", "sh" };
+  char *stop[] = { "am", "force-stop", "com.android.vending", NULL };
+  char *p = buf, pkg[pkgLen];
+  double avail = 0, total = 0;
+  int n = 0;
+  if (!c->plan.cleanup) return;
+  if (!memoryTight(&avail, &total)) {
+    if (total > 0) logSuccess("memory sufficient (%.0f of %.0f MB free): background apps left alone", avail, total);
+    return;
+  }
+  readList(c, list, sizeof list);
+  if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
+  while (n < maxClose && nextApp(&p, pkg, sizeof pkg, 0)) {
+    int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || wasClosed(pkg);
+    for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], pkg);
+    if (seen) continue;
+    snprintf(names[n], pkgLen, "%s", pkg);
+    av[4 + n] = names[n];
+    n++;
+  }
+  av[4 + n] = NULL;
+  if (n && !shRun(av, 3000, NULL, 0)) logSuccess("low memory (%.0f of %.0f MB free): closing %d background apps", avail, total, n);
+  for (int i = 0; i < n && nClosed < maxClosed; i++) memcpy(closed[nClosed++], names[i], pkgLen);
+  if (atStart && !listed(list, "com.android.vending") && !shRun(stop, 3000, NULL, 0)) logSuccess("Play Store stopped for this game");
+}
+
+void appsClean(const Ctx *c) { sweep(c, 1); }
+
+int appsRelieve(const Ctx *c) {
+  if (!c->plan.cleanup || memLevel() != 2) return 0;
+  logSuccess("high memory pressure in game: closing newly cached background apps");
+  sweep(c, 0);
+  return 1;
+}
+
+void appsKeep(const Ctx *c) {
+  static char list[listLen], buf[procsLen];
+  char *p = buf, pkg[pkgLen], val[24];
+  long pid;
+  readList(c, list, sizeof list);
+  if (!list[0] || fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) return;
+  while ((pid = nextApp(&p, pkg, sizeof pkg, 1))) {
+    int known = 0;
+    if (!listed(list, pkg)) {
+      if (nSkipped < maxSkipped) skipped[nSkipped++] = (int)pid;
+      continue;
+    }
+    snprintf(val, sizeof val, "%ld", pid);
+    if (fsWrite("/dev/cpuset/foreground/cgroup.procs", val)) continue;
+    for (int i = 0; i < nMoved; i++) known |= moved[i] == pid;
+    if (!known && nMoved < maxMoved) moved[nMoved++] = (int)pid;
+  }
+}
+
+void appsRelease(void) {
+  char val[24];
+  for (int i = 0; i < nMoved; i++) {
+    snprintf(val, sizeof val, "%d", moved[i]);
+    fsWrite("/dev/cpuset/background/cgroup.procs", val);
+  }
+  nMoved = nClosed = nSkipped = 0;
+}
+
+void appsUnboost(void) {
+  if (!boosted) return;
+  setpriority(PRIO_PROCESS, (id_t)boosted, oldNice);
+  if (oldIo >= 0) syscall(SYS_ioprio_set, 1, boosted, oldIo);
+  boosted = 0;
+}
+
+void appsBoost(const Ctx *c, int pid) {
+  if (!c->plan.priority || pid <= 1 || pid == boosted) return;
+  appsUnboost();
+  errno = 0;
+  oldNice = getpriority(PRIO_PROCESS, (id_t)pid);
+  if (errno || setpriority(PRIO_PROCESS, (id_t)pid, -20)) return;
+  oldIo = syscall(SYS_ioprio_get, 1, pid);
+  syscall(SYS_ioprio_set, 1, pid, 1 << 13);
+  boosted = pid;
+  logSuccess("game process priority raised (nice -20, realtime io)");
+}
