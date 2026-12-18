@@ -574,6 +574,8 @@ int sesTick(Ctx *c, int64_t now) {
   for (int i = 0; i < fg.n; i++)
     if (fg.app[i].adj <= 0) { snprintf(s->fgPkg, sizeof s->fgPkg, "%s", fg.app[i].pkg); break; }
   gi = fgPickGame(&fg, &c->games);
+  dsTick(c, &fg, now);
+  rfTick(c, &fg, now);
   if (!s->active) {
     if (gi >= 0) {
       if (++s->seen >= 2) sesStart(c, &fg.app[gi], now);

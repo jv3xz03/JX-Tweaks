@@ -64,6 +64,7 @@ By Jv3xz0
     check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.9"/>',
     error: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2h.01"/>',
     arrow: '<path d="M9 5.5l7 6.5-7 6.5"/>',
+    launch: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
   };
   const icon = (name) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
   const chevron = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>';
@@ -242,8 +243,8 @@ By Jv3xz0
     return '<div class="homeBanner"><img src="banner.png" alt="JX Tweaks character artwork"><div class="bannerDetails"><strong>JX Tweaks <span>(' + esc(info.moduleVersion || 'Unknown') + ')</span></strong><span class="bannerApplied">😋 Tweaks Applied</span></div></div>' + homeGroup('', [
       ['Device', model], ['Kernel', kernel], ['Fingerprint', info.fingerprint],
       ['SoC', dev.socName || info.soc], ['Android SDK', info.sdk]
-    ]) + '<a class="supportCard" href="https://discord.gg/RWKGww3VzW" target="_blank" rel="noopener noreferrer" aria-label="Support Me by joining our Discord community">' +
-      '<span><strong>Support Me</strong><span>Join our Discord community</span></span>' +
+    ]) + '<a class="supportCard" href="https://t.me/jxmodules" target="_blank" rel="noopener noreferrer" aria-label="Support Me by joining us on Telegram">' +
+      '<span><strong>Support Me</strong><span>Join us on Telegram</span></span>' +
       '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M7 7h10v10"/></svg></a>';
   }
 
@@ -328,18 +329,61 @@ By Jv3xz0
 
   const profileNotes = { balanced: 'Minimum clock at 60% of maximum', performance: 'Clocks held at maximum' };
 
-  function appRow(a, c, open, running, icons, thermalOk) {
+  const scaleMin = 10, scaleMax = 100, scaleStep = 5;
+  const snapScale = (v) => {
+    const n = Math.round(Number(v) / scaleStep) * scaleStep;
+    return Number.isFinite(n) ? Math.min(scaleMax, Math.max(scaleMin, n)) : scaleMax;
+  };
+  const fillPct = (h) => Math.round(((h - scaleMin) * 1000) / (scaleMax - scaleMin)) / 10;
+  const scaleX = (h) => (h / 100).toFixed(2) + 'x';
+  const scaleText = (h) => scaleX(h) + ' (' + h + '%)';
+
+  function refreshLine(pkg, cur, rf) {
+    const info = rf || {};
+    const rates = Array.isArray(info.rates) ? info.rates : [];
+    const usable = info.available === true && rates.length > 1;
+    const own = info.state === 'failed' && info.package === pkg && info.reason;
+    let hint = 'Held while the game runs, then restored';
+    if (!rf) hint = 'Waiting for JXDaemon';
+    else if (!usable) hint = 'Not supported on this device';
+    else if (own) hint = info.reason;
+    else if (cur.refresh && rates.indexOf(cur.refresh) < 0) hint = 'Saved ' + cur.refresh + ' Hz is not supported by this display';
+    else if (info.state === 'active' && info.package === pkg && info.effective === 'mismatch') hint = 'Display did not follow, this device may control its own refresh rate';
+    const opts = '<option value="0"' + (cur.refresh && rates.indexOf(cur.refresh) >= 0 ? '' : ' selected') + '>Default</option>' +
+      (usable ? rates.map((r) => '<option value="' + r + '"' + (r === cur.refresh ? ' selected' : '') + '>' + r + ' Hz</option>').join('') : '');
+    return '<div class="line"><span>Lock Refresh Rate<em' + (own || (cur.refresh && usable && rates.indexOf(cur.refresh) < 0) ? ' class="warn"' : '') + '>' + esc(hint) + '</em></span>' +
+      '<select class="rfSelect" aria-label="Lock Refresh Rate"' + (usable ? '' : ' disabled') + '>' + opts + '</select></div>';
+  }
+
+  function downscaleLines(pkg, cur, ds) {
+    const info = ds || {};
+    const off = info.available === false && !cur.downscale;
+    const own = info.state === 'failed' && info.package === pkg && info.reason;
+    let hint = 'Applied at launch, the game restarts once';
+    if (off) hint = 'Not supported on this device';
+    else if (own) hint = info.reason;
+    else if (info.available && (info.min > scaleMin || (info.max && info.max < scaleMax))) hint = 'This device accepts ' + scaleX(info.min) + ' to ' + scaleX(info.max);
+    const sw = '<div class="line"><span>Enable Downscaling<em' + (own ? ' class="warn"' : '') + '>' + esc(hint) + '</em></span>' + switchBtn('downscale', !!cur.downscale, 'Enable Downscaling', off) + '</div>';
+    if (!cur.downscale) return sw;
+    return sw + '<div class="line stack dsBlock"><div class="dsHead"><span>Resolution scale</span><b class="dsValue">' + scaleText(cur.downscale) + '</b></div>' +
+      '<input type="range" class="dsRange" style="--fill:' + fillPct(cur.downscale) + '%" min="' + scaleMin + '" max="' + scaleMax + '" step="' + scaleStep + '" value="' + cur.downscale + '" aria-label="Downscale multiplier" aria-valuetext="' + scaleText(cur.downscale) + '">' +
+      '<div class="dsEnds"><span>' + scaleX(scaleMin) + '</span><span>' + scaleX(scaleMax) + '</span></div></div>';
+  }
+
+  function appRow(a, c, open, running, icons, thermalOk, ds, rf) {
     const tags = running ? '<span class="tag live">Running</span>' : '';
-    const chips = c ? [c.tweaks ? 'Tweaks ' + cap(c.profile) : '', c.dnd ? 'DND' : '', c.thermal ? 'No throttling' : ''].filter(Boolean) : [];
+    const chips = c ? [c.tweaks ? 'Tweaks ' + cap(c.profile) : '', c.dnd ? 'DND' : '', c.thermal ? 'No throttling' : '', c.downscale ? 'Scale ' + scaleX(c.downscale) : '', c.refresh ? c.refresh + ' Hz' : ''].filter(Boolean) : [];
     const meta = chips.length ? '<span class="appMeta">' + esc(chips.join(' · ')) + '</span>' : '';
     const letter = esc((a.label.charAt(0) || '?').toUpperCase());
     const img = icons ? '<img src="ksu://icon/' + esc(a.pkg) + '" alt="" loading="lazy" decoding="async">' : '';
-    const cur = c || { tweaks: false, dnd: false, profile: 'balanced', thermal: false };
+    const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, c);
     const noThermal = thermalOk === false && !cur.thermal;
     const hint = noThermal ? 'Not supported on this device' : 'Cutoff restores stock at 47 °C battery';
-    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
+    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="line"><span>Launch<em>Open ' + esc(a.label) + '</em></span><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '</button></div><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
       '<div class="line"><span>Turn on DND</span>' + switchBtn('dnd', cur.dnd, 'Turn on DND') + '</div>' +
       '<div class="line"><span>Disable Thermal Throttling<em>' + hint + '</em></span>' + switchBtn('thermal', cur.thermal, 'Disable Thermal Throttling', noThermal) + '</div>' +
+      downscaleLines(a.pkg, cur, ds) +
+      refreshLine(a.pkg, cur, rf) +
       '<div class="line stack"><span>Profile</span><div class="choice" role="radiogroup" aria-label="Profile">' + profiles.map((p) => '<button type="button" class="rip" role="radio" data-act="profile" data-profile="' + p + '" aria-checked="' +
         (cur.profile === p ? 'true' : 'false') + '"><i></i><span><b>' + cap(p) + '</b><em>' + profileNotes[p] + '</em></span></button>').join('') + '</div></div></div></div></div>' : '';
     return '<div class="app spotlight' + (open ? ' open' : '') + '" data-pkg="' + esc(a.pkg) + '"><button type="button" class="appHead rip" data-act="open" aria-expanded="' + (open ? 'true' : 'false') +
@@ -347,13 +391,13 @@ By Jv3xz0
       (a.label !== a.pkg ? '<span class="appPkg">' + esc(a.pkg) + '</span>' : '') + meta + '</span><span class="appTags">' + tags + '</span>' + chevron + '</button>' + panel + '</div>';
   }
 
-  function renderApps(list, cfg, openPkg, runningPkg, icons, thermalOk, error) {
+  function renderApps(list, cfg, openPkg, runningPkg, icons, thermalOk, error, ds, rf) {
     if (error) return '<div class="empty">' + icon('error') + 'Could not load installed apps<button type="button" class="retry" data-retry-apps>Retry</button></div>';
     if (!list.length) return '<div class="apps"><div class="empty">' + icon('search') + 'No apps match</div></div>';
     const tuned = list.filter((a) => cfg[a.pkg]).length;
     return '<div class="apps">' + list.map((a, i) => (tuned && tuned < list.length && (i === 0 || i === tuned)
       ? '<div class="subhead" data-key="' + (i ? 'rest' : 'tuned') + '">' + (i ? 'Other apps' : 'Tuned games') + '</div>' : '') +
-      appRow(a, cfg[a.pkg], a.pkg === openPkg, a.pkg === runningPkg, icons, thermalOk)).join('') + '</div>';
+      appRow(a, cfg[a.pkg], a.pkg === openPkg, a.pkg === runningPkg, icons, thermalOk, ds, rf)).join('') + '</div>';
   }
 
   function parseLog(out) {
@@ -385,7 +429,7 @@ By Jv3xz0
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { parseInfo, renderHome, renderAnalysis, parseApps, visibleApps, renderApps, parseLog, renderLog, pkgPattern };
+    module.exports = { parseInfo, renderHome, renderAnalysis, parseApps, visibleApps, renderApps, parseLog, renderLog, pkgPattern, snapScale, scaleText };
     return;
   }
 
@@ -580,13 +624,19 @@ By Jv3xz0
 
   const runningPkg = () => (state.status && state.status.game && state.status.game.state !== 'idle' ? state.status.game.package : '');
   const thermalOk = () => !(state.status && state.status.tweaks && (state.status.tweaks.unsupported || []).some((u) => u.name === 'thermalControl'));
-  const appsKey = () => runningPkg() + ':' + thermalOk();
+  const dsInfo = () => (state.status && state.status.downscale) || null;
+  const rfInfo = () => (state.status && state.status.refresh) || null;
+  const appsKey = () => {
+    const d = dsInfo() || {};
+    const r = rfInfo() || {};
+    return (r.available === true) + ':' + (r.rates || []).join('/') + ':' + (r.state === 'failed' ? r.package + r.reason : '') + ':' + runningPkg() + ':' + thermalOk() + ':' + (d.available !== false) + ':' + (d.state === 'failed' ? d.package + d.reason : '');
+  };
 
   function drawApps() {
     const list = visibleApps(state.apps, state.cfg, state.appFilter, state.query);
     const shown = list.slice(0, state.appLimit);
     state.appsVisibleCount = list.length;
-    const content = renderApps(shown, state.cfg, state.openPkg, runningPkg(), state.icons, thermalOk(), state.appsError) +
+    const content = renderApps(shown, state.cfg, state.openPkg, runningPkg(), state.icons, thermalOk(), state.appsError, dsInfo(), rfInfo()) +
       (shown.length < list.length ? '<div class="appMore" role="status">Showing ' + shown.length + ' of ' + list.length + ' apps</div>' : '');
     const showContent = state.appsLoaded && (state.appsHandoffDone || state.appsError || (!list.length && state.apps.length > 0));
     const skeletonHtml = !list.length && state.appsLoaded ? emptySkeleton() : listSkeleton(state.appsLoaded ? Math.min(list.length, 7) : 7);
@@ -600,7 +650,7 @@ By Jv3xz0
       state.appsHandoffDone = true;
       state.appsHandoffTimer = null;
       const currentList = visibleApps(state.apps, state.cfg, state.appFilter, state.query);
-      const current = renderApps(currentList.slice(0, state.appLimit), state.cfg, state.openPkg, runningPkg(), state.icons, thermalOk(), state.appsError) +
+      const current = renderApps(currentList.slice(0, state.appLimit), state.cfg, state.openPkg, runningPkg(), state.icons, thermalOk(), state.appsError, dsInfo(), rfInfo()) +
         (state.appLimit < currentList.length ? '<div class="appMore" role="status">Showing ' + state.appLimit + ' of ' + currentList.length + ' apps</div>' : '');
       state.appsHtml = current;
       $('appList').innerHTML = current;
@@ -638,7 +688,7 @@ By Jv3xz0
       const r = await ctl('games');
       const g = JSON.parse(r.stdout);
       state.cfg = {};
-      (g.games || []).forEach((x) => { state.cfg[x.package] = { tweaks: x.tweaks, dnd: x.dnd, profile: x.profile, thermal: !!x.thermal }; });
+      (g.games || []).forEach((x) => { state.cfg[x.package] = { tweaks: x.tweaks, dnd: x.dnd, profile: x.profile, thermal: !!x.thermal, downscale: x.downscale ? snapScale(x.downscale) : 0, refresh: x.refresh || 0 }; });
     } catch (e) {
       state.cfg = {};
     }
@@ -647,9 +697,9 @@ By Jv3xz0
   async function saveGame(pkg, c) {
     if (!pkgPattern.test(pkg) || profiles.indexOf(c.profile) < 0) return;
     try {
-      const r = await ctl('set ' + pkg + ' ' + (c.tweaks ? 1 : 0) + ' ' + (c.dnd ? 1 : 0) + ' ' + c.profile + ' ' + (c.thermal ? 1 : 0));
+      const r = await ctl('set ' + pkg + ' ' + (c.tweaks ? 1 : 0) + ' ' + (c.dnd ? 1 : 0) + ' ' + c.profile + ' ' + (c.thermal ? 1 : 0) + ' ' + (c.downscale ? snapScale(c.downscale) : 0) + ' ' + (c.refresh > 0 ? c.refresh : 0));
       if (r.stdout.trim() !== 'ok') throw new Error(r.stdout || 'rejected');
-      if (c.tweaks || c.dnd || c.thermal) state.cfg[pkg] = c; else delete state.cfg[pkg];
+      if (c.tweaks || c.dnd || c.thermal || c.downscale || c.refresh) state.cfg[pkg] = c; else delete state.cfg[pkg];
     } catch (e) {
       toast('Could not save, is JXDaemon running');
       await loadCfg();
@@ -752,6 +802,18 @@ By Jv3xz0
     }
     const anim = body.animate([{ height: body.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: emphasized, fill: 'forwards' });
     anim.onfinish = () => { d.open = false; anim.cancel(); };
+  }
+
+  async function launchApp(pkg, label) {
+    if (!pkgPattern.test(pkg)) return;
+    const intent = 'android.intent.category.LAUNCHER';
+    const cmd = 'c=$(cmd package resolve-activity --brief -c ' + intent + ' ' + pkg + ' 2>/dev/null | tail -n 1); case "$c" in */*) am start -n "$c" > /dev/null 2>&1 && echo launched ;; *) monkey -p ' + pkg + ' -c ' + intent + ' 1 2>&1 | grep -q "Events injected: 1" && echo launched ;; esac';
+    try {
+      const r = await exec(cmd);
+      toast(r.stdout.indexOf('launched') >= 0 ? 'Launching ' + label : 'Could not launch ' + label);
+    } catch (e) {
+      toast('Could not launch ' + label);
+    }
   }
 
   function toggleApp(row, pkg) {
@@ -895,14 +957,48 @@ By Jv3xz0
       const btn = e.target.closest('button[data-act]');
       if (!row || !btn) return;
       const pkg = row.dataset.pkg;
-      const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false }, state.cfg[pkg]);
+      const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, state.cfg[pkg]);
       if (btn.dataset.act === 'open') { toggleApp(row, pkg); return; }
+      if (btn.dataset.act === 'launch') { launchApp(pkg, row.querySelector('.appName') ? row.querySelector('.appName').textContent : pkg); return; }
       if (btn.dataset.act === 'tweaks') cur.tweaks = !cur.tweaks;
       if (btn.dataset.act === 'dnd') cur.dnd = !cur.dnd;
       if (btn.dataset.act === 'thermal') cur.thermal = !cur.thermal;
+      if (btn.dataset.act === 'downscale') cur.downscale = cur.downscale ? 0 : scaleMax;
       if (btn.dataset.act === 'profile') cur.profile = btn.dataset.profile;
       state.cfg[pkg] = cur;
       drawApps();
+      saveGame(pkg, cur);
+    });
+    $('appList').addEventListener('input', (e) => {
+      if (!e.target.classList.contains('dsRange')) return;
+      const v = snapScale(e.target.value);
+      e.target.value = v;
+      e.target.style.setProperty('--fill', fillPct(v) + '%');
+      const label = e.target.closest('.dsBlock').querySelector('.dsValue');
+      label.textContent = scaleText(v);
+      e.target.setAttribute('aria-valuetext', scaleText(v));
+    });
+    $('appList').addEventListener('change', (e) => {
+      if (e.target.classList.contains('rfSelect')) {
+        const pkg = e.target.closest('.app').dataset.pkg;
+        const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, state.cfg[pkg]);
+        const rates = (rfInfo() || {}).rates || [];
+        const v = Number(e.target.value);
+        if (v !== 0 && rates.indexOf(v) < 0) { e.target.value = '0'; return; }
+        if (cur.refresh === v) return;
+        cur.refresh = v;
+        state.cfg[pkg] = cur;
+        saveGame(pkg, cur);
+        return;
+      }
+      if (!e.target.classList.contains('dsRange')) return;
+      const row = e.target.closest('.app');
+      const pkg = row.dataset.pkg;
+      const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, state.cfg[pkg]);
+      const v = snapScale(e.target.value);
+      if (cur.downscale === v) return;
+      cur.downscale = v;
+      state.cfg[pkg] = cur;
       saveGame(pkg, cur);
     });
     $('appList').addEventListener('error', (e) => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);

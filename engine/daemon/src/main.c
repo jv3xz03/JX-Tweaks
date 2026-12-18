@@ -242,6 +242,8 @@ static char *statusJson(Ctx *c) {
     }
   jCloseArr(&j);
   jCloseObj(&j);
+  dsStatusJson(&j, c);
+  rfStatusJson(&j, c);
   jOpenObj(&j, "analysis");
   frameJson(&j, "baseline", &s->ref.fr);
   frameJson(&j, "latest", &s->last.fr);
@@ -305,6 +307,8 @@ static char *gamesJson(Ctx *c) {
     jBool(&j, "dnd", c->games.g[i].dnd);
     jStr(&j, "profile", c->games.g[i].profile);
     jBool(&j, "thermal", c->games.g[i].thermal);
+    if (c->games.g[i].downscale) jInt(&j, "downscale", c->games.g[i].downscale);
+    if (c->games.g[i].refresh) jInt(&j, "refresh", c->games.g[i].refresh);
     jCloseObj(&j);
   }
   jCloseArr(&j);
@@ -322,19 +326,27 @@ static void reload(Ctx *c) {
   twProbe(c);
   paths(c, p, sizeof p, "games.conf");
   gamesLoad(&c->games, p);
+  dsSync(c, nowMs());
+  rfSync(c, nowMs());
 }
 
 static char *handle(const char *req, void *arg) {
   Ctx *c = arg;
   char cmd[16] = "", pkg[pkgLen] = "", prof[16] = "";
-  int t = 0, d = 0, th = 0, n = sscanf(req, "%15s %95s %d %d %15s %d", cmd, pkg, &t, &d, prof, &th);
+  int t = 0, d = 0, th = 0, ds = 0, rr = 0, n = sscanf(req, "%15s %95s %d %d %15s %d %d %d", cmd, pkg, &t, &d, prof, &th, &ds, &rr);
   if (!strcmp(cmd, "ping")) return strdup("pong\n");
   if (!strcmp(cmd, "status")) return statusJson(c);
   if (!strcmp(cmd, "games")) return gamesJson(c);
   if (!strcmp(cmd, "timeline")) return timelineText();
   if (!strcmp(cmd, "set") && n >= 4) {
+    if (n >= 7 && !downscaleValid(ds)) return strdup("error: invalid downscale\n");
+    if (n >= 8 && rr != 0 && !rfSupported(rr)) return strdup("error: unsupported refresh rate\n");
     if (gamesSet(&c->games, pkg, t != 0, d != 0, n >= 5 ? prof : "balanced", th != 0)) return strdup("error: invalid package or profile\n");
+    if (n >= 7 && gamesSetDownscale(&c->games, pkg, ds)) return strdup("error: invalid package or downscale\n");
+    if (n >= 8 && gamesSetRefresh(&c->games, pkg, rr)) return strdup("error: invalid package or refresh rate\n");
     sesSync(c, nowMs());
+    dsSync(c, nowMs());
+    rfSync(c, nowMs());
     return strdup("ok\n");
   }
   if (!strcmp(cmd, "reload")) {
@@ -437,6 +449,8 @@ static int cmdDaemon(Ctx *c) {
   engRecover(&c->eng);
   reload(c);
   sesInit(c);
+  dsInit(c);
+  rfInit(c);
   {
     PsiSet ps;
     c->hasPsi = psiRead(&ps) > 0;
@@ -474,6 +488,8 @@ static int cmdDaemon(Ctx *c) {
   }
   sesStop(c, "daemon stopping");
   engRevertAll(&c->eng);
+  dsShutdown(c);
+  rfShutdown(c);
   close(lfd);
   unlink(p);
   logSuccess("daemon stopped cleanly");
@@ -502,6 +518,8 @@ int main(int argc, char **argv) {
     paths(&ctx, p, sizeof p, "journal");
     engInit(&ctx.eng, p, ctx.dev.bootId);
     printf("recovered=%d\n", engRecover(&ctx.eng));
+    printf("downscaleRestored=%d\n", dsRecover(&ctx));
+    printf("refreshRestored=%d\n", rfRecover(&ctx));
     return 0;
   }
   if (!strcmp(cmd, "log")) {

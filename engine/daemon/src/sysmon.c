@@ -28,6 +28,62 @@ static const char *const utilPaths[] = {
   "/sys/module/ged/parameters/gpu_loading", NULL
 };
 
+static const char *const genericUtil[] = {
+  "gpu_busy_percentage", "gpu_busy_percent", "gpu_load", "utilization", "utilisation", "gpu_busy", "load", NULL
+};
+
+static int genericIn(Gpu *g, const char *dir) {
+  char path[pathLen + 48];
+  double x;
+  for (int i = 0; genericUtil[i]; i++) {
+    snprintf(path, sizeof path, "%s/%s", dir, genericUtil[i]);
+    if (strlen(path) >= sizeof g->utilPath || firstNum(path, &x) || x < 0 || x > 100) continue;
+    snprintf(g->utilPath, sizeof g->utilPath, "%s", path);
+    g->generic = 1;
+    return 1;
+  }
+  return 0;
+}
+
+static int genericScan(Gpu *g) {
+  static const char *const tags[] = { "gpu", "mali", "g3d", NULL };
+  static const char *const skip[] = { "bw", "bus", "ddr", "mem", "cache", "cpu", "llcc", NULL };
+  static char names[256][64];
+  char dir[pathLen];
+  int n;
+  if (g->dir[0]) {
+    if (genericIn(g, g->dir)) return 1;
+    snprintf(dir, sizeof dir, "%s/device", g->dir);
+    if (genericIn(g, dir)) return 1;
+  }
+  if (genericIn(g, "/sys/class/misc/mali0/device")) return 1;
+  n = fsList("/sys/devices/platform", names, 256);
+  for (int i = 0; i < n; i++) {
+    if (!nameHasAny(names[i], tags) || nameHasAny(names[i], skip)) continue;
+    snprintf(dir, sizeof dir, "/sys/devices/platform/%s", names[i]);
+    if (genericIn(g, dir)) return 1;
+  }
+  return 0;
+}
+
+static void exposed(const Gpu *g, char *out, size_t n) {
+  static char names[64][64];
+  char dir[pathLen];
+  size_t len = 0;
+  out[0] = 0;
+  if (!g->dir[0]) { snprintf(out, n, "no GPU node found"); return; }
+  for (int pass = 0; pass < 2; pass++) {
+    int cnt;
+    snprintf(dir, sizeof dir, pass ? "%s/device" : "%s", g->dir);
+    cnt = fsList(dir, names, 64);
+    for (int i = 0; i < cnt && len + 24 < n; i++) {
+      if (!strcmp(names[i], "power") || !strcmp(names[i], "subsystem") || !strcmp(names[i], "uevent") || !strcmp(names[i], "driver") || !strcmp(names[i], "device")) continue;
+      len += (size_t)snprintf(out + len, n - len, "%s%s", len ? " " : "", names[i]);
+    }
+  }
+  if (!len) snprintf(out, n, "nothing readable");
+}
+
 int gpuDiscover(Gpu *g) {
   static const char *const incl[] = { "kgsl", "mali", "gpu", "g3d", "pvr", "bifrost", "midgard", NULL };
   static const char *const excl[] = { "bw", "bus", "ddr", "mem", "cache", "llcc", "cpu", NULL };
@@ -68,7 +124,12 @@ int gpuDiscover(Gpu *g) {
   }
   for (int i = 0; utilPaths[i]; i++)
     if (!firstNum(utilPaths[i], &x)) { snprintf(g->utilPath, sizeof g->utilPath, "%s", utilPaths[i]); break; }
-  if (!g->utilPath[0]) logError("GPU utilization source not found: GPU load analysis unavailable");
+  if (!g->utilPath[0]) genericScan(g);
+  if (!g->utilPath[0]) {
+    char list[200];
+    exposed(g, list, sizeof list);
+    logSuccess("GPU load source not exposed by this kernel (%s exposes: %s): GPU-bound detection is skipped, GPU clock control and tweaks are unaffected", g->dir[0] ? g->name : "GPU", list);
+  }
   if (g->ok) {
     snprintf(g->freqPath, sizeof g->freqPath, "%s/cur_freq", g->dir);
     g->freqScale = 1.0;
@@ -88,7 +149,14 @@ static double clampPct(double v) { return v < 0 ? NAN : (v > 100 ? 100 : v); }
 double gpuUtil(Gpu *g) {
   double v;
   if (g->doubt) return NAN;
-  if (g->live) return firstNum(g->utilPath, &v) ? NAN : clampPct(v);
+  if (g->live) {
+    if (firstNum(g->utilPath, &v)) return NAN;
+    return g->generic && v > 100 ? NAN : clampPct(v);
+  }
+  if (g->generic && g->utilPath[0]) {
+    if (!firstNum(g->utilPath, &v) && v > 0 && v <= 100) { g->live = 1; return v; }
+    return NAN;
+  }
   for (int i = 0; utilPaths[i]; i++)
     if (!firstNum(utilPaths[i], &v) && v > 0) {
       snprintf(g->utilPath, sizeof g->utilPath, "%s", utilPaths[i]);

@@ -8,7 +8,7 @@ modDir=${0%/*}
 engineDir=$modDir/engine
 dataDir=${JX_DATA:-/data/adb/jxtweaks}
 describe() {
-  sed "s/^description=.*/description=$1 Not the best but works best/" "$modDir/module.prop" > "$modDir/module.prop.tmp" &&
+  sed "s/^description=.*/description=$1 Built to make your device better./" "$modDir/module.prop" > "$modDir/module.prop.tmp" &&
     cat "$modDir/module.prop.tmp" > "$modDir/module.prop"
   rm -f "$modDir/module.prop.tmp"
 }

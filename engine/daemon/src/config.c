@@ -34,8 +34,8 @@ int gamesLoad(Games *g, const char *file) {
   if (fsReadReal(file, buf, sizeof buf) <= 0) return 0;
   for (line = strtok_r(buf, "\n", &save); line && g->n < maxGames; line = strtok_r(NULL, "\n", &save)) {
     char pkg[pkgLen], prof[16] = "balanced";
-    int t, d, th = 0;
-    if (sscanf(line, "%95s %d %d %15s %d", pkg, &t, &d, prof, &th) < 3 || !pkgValid(pkg)) continue;
+    int t, d, th = 0, ds = 0, rr = 0;
+    if (sscanf(line, "%95s %d %d %15s %d %d %d", pkg, &t, &d, prof, &th, &ds, &rr) < 3 || !pkgValid(pkg)) continue;
     if (!strcmp(prof, "max")) snprintf(prof, sizeof prof, "performance");
     if (!profileValid(prof)) snprintf(prof, sizeof prof, "balanced");
     snprintf(g->g[g->n].pkg, pkgLen, "%s", pkg);
@@ -43,6 +43,8 @@ int gamesLoad(Games *g, const char *file) {
     g->g[g->n].dnd = d != 0;
     snprintf(g->g[g->n].profile, sizeof g->g[g->n].profile, "%s", prof);
     g->g[g->n].thermal = th != 0;
+    g->g[g->n].downscale = downscaleValid(ds) ? ds : 0;
+    g->g[g->n].refresh = refreshValid(rr) ? rr : 0;
     g->n++;
   }
   return g->n;
@@ -51,9 +53,14 @@ int gamesLoad(Games *g, const char *file) {
 int gamesSave(const Games *g) {
   static char buf[maxGames * 160];
   size_t n = 0;
-  for (int i = 0; i < g->n; i++)
-    n += (size_t)snprintf(buf + n, sizeof buf - n, "%s %d %d %s%s\n", g->g[i].pkg, g->g[i].tweaks, g->g[i].dnd,
-                          g->g[i].profile, g->g[i].thermal ? " 1" : "");
+  for (int i = 0; i < g->n; i++) {
+    n += (size_t)snprintf(buf + n, sizeof buf - n, "%s %d %d %s", g->g[i].pkg, g->g[i].tweaks, g->g[i].dnd,
+                          g->g[i].profile);
+    if (g->g[i].refresh) n += (size_t)snprintf(buf + n, sizeof buf - n, " %d %d %d", g->g[i].thermal, g->g[i].downscale, g->g[i].refresh);
+    else if (g->g[i].downscale) n += (size_t)snprintf(buf + n, sizeof buf - n, " %d %d", g->g[i].thermal, g->g[i].downscale);
+    else if (g->g[i].thermal) n += (size_t)snprintf(buf + n, sizeof buf - n, " 1");
+    n += (size_t)snprintf(buf + n, sizeof buf - n, "\n");
+  }
   buf[n] = 0;
   return fsWriteAtomic(g->file, buf, 1);
 }
@@ -70,7 +77,7 @@ int gamesSet(Games *g, const char *pkg, int tweaks, int dnd, const char *profile
   if (!profile || !profile[0]) profile = "balanced";
   if (!strcmp(profile, "max")) profile = "performance";
   if (!profileValid(profile)) return -1;
-  if (!tweaks && !dnd && !thermal) {
+  if (!tweaks && !dnd && !thermal && !(e && (e->downscale || e->refresh))) {
     if (e) {
       *e = g->g[--g->n];
     }
@@ -79,12 +86,49 @@ int gamesSet(Games *g, const char *pkg, int tweaks, int dnd, const char *profile
   if (!e) {
     if (g->n >= maxGames) return -1;
     e = &g->g[g->n++];
+    memset(e, 0, sizeof *e);
     snprintf(e->pkg, pkgLen, "%s", pkg);
   }
   e->tweaks = tweaks != 0;
   e->dnd = dnd != 0;
   e->thermal = thermal != 0;
   snprintf(e->profile, sizeof e->profile, "%s", profile);
+  return gamesSave(g);
+}
+
+int downscaleValid(int h) { return h == 0 || (h >= 10 && h <= 100 && h % 5 == 0); }
+
+int gamesSetDownscale(Games *g, const char *pkg, int h) {
+  Game *e = gamesFind(g, pkg);
+  if (!pkgValid(pkg) || !downscaleValid(h)) return -1;
+  if (!e) {
+    if (!h) return 0;
+    if (g->n >= maxGames) return -1;
+    e = &g->g[g->n++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->pkg, pkgLen, "%s", pkg);
+    snprintf(e->profile, sizeof e->profile, "balanced");
+  }
+  e->downscale = h;
+  if (!h && !e->tweaks && !e->dnd && !e->thermal && !e->refresh) *e = g->g[--g->n];
+  return gamesSave(g);
+}
+
+int refreshValid(int hz) { return hz == 0 || (hz >= 24 && hz <= 240); }
+
+int gamesSetRefresh(Games *g, const char *pkg, int hz) {
+  Game *e = gamesFind(g, pkg);
+  if (!pkgValid(pkg) || !refreshValid(hz)) return -1;
+  if (!e) {
+    if (!hz) return 0;
+    if (g->n >= maxGames) return -1;
+    e = &g->g[g->n++];
+    memset(e, 0, sizeof *e);
+    snprintf(e->pkg, pkgLen, "%s", pkg);
+    snprintf(e->profile, sizeof e->profile, "balanced");
+  }
+  e->refresh = hz;
+  if (!hz && !e->tweaks && !e->dnd && !e->thermal && !e->downscale) *e = g->g[--g->n];
   return gamesSave(g);
 }
 

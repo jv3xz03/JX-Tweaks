@@ -371,3 +371,25 @@ details[open] .chev { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.line em.warn { color: var(--err, #ffb4ab); }
+.dsBlock { gap: 4px; padding-bottom: 8px; }
+.dsHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 20px; }
+.dsValue { font-weight: 500; color: var(--pri); font-variant-numeric: tabular-nums; }
+.dsRange { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; padding: 0; background: transparent; cursor: pointer; touch-action: pan-y; }
+.dsRange::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--pri) var(--fill, 100%), var(--s4) var(--fill, 100%)); }
+.dsRange::-webkit-slider-thumb { -webkit-appearance: none; width: 20px; height: 20px; margin-top: -8px; border: 0; border-radius: 50%; background: var(--pri); box-shadow: 0 0 0 4px var(--bg); }
+.dsRange::-moz-range-track { height: 4px; border-radius: 2px; background: var(--s4); }
+.dsRange::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--pri); }
+.dsRange::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--pri); box-shadow: 0 0 0 4px var(--bg); }
+.dsRange:focus-visible { outline-offset: -2px; border-radius: 8px; }
+.dsEnds { display: flex; justify-content: space-between; margin-top: -6px; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.rfSelect { flex: none; min-width: 112px; height: 40px; padding: 0 32px 0 12px; border: 1px solid var(--outline); border-radius: 8px; background: var(--s4); color: var(--text); font: 500 14px/20px var(--sans); cursor: pointer; }
+.rfSelect:disabled { opacity: 0.5; cursor: default; }
+.rfSelect:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+
+.launchBtn { position: relative; overflow: hidden; flex: none; display: grid; place-items: center; width: 44px; height: 40px; border: 1px solid var(--outline); border-radius: 12px; background: var(--s4); color: var(--pri); cursor: pointer; }
+.launchBtn .ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.launchBtn:active { transform: scale(0.95); }
+.launchBtn:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }

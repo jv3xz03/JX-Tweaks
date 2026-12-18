@@ -13,7 +13,7 @@ By Jv3xz0
 #include <stdint.h>
 
 #ifndef jxVersion
-#define jxVersion "V1.1"
+#define jxVersion "V1.2"
 #endif
 
 enum {
@@ -105,7 +105,7 @@ int procScan(Proc *out, int max);
 typedef struct {
   char dir[pathLen], utilPath[pathLen], freqPath[pathLen], name[48], vendor[16];
   long long minHz, maxHz, freqs[maxFreqs];
-  int nFreq, ok, live, doubt;
+  int nFreq, ok, live, doubt, generic;
   double freqScale;
 } Gpu;
 typedef struct { unsigned long long someUs, fullUs; int ok; } Psi;
@@ -204,7 +204,7 @@ typedef struct {
   char family[16];
 } PlanCfg;
 
-typedef struct { char pkg[pkgLen]; int tweaks, dnd; char profile[16]; int thermal; } Game;
+typedef struct { char pkg[pkgLen]; int tweaks, dnd; char profile[16]; int thermal, downscale, refresh; } Game;
 typedef struct { Game g[maxGames]; int n; char file[256]; } Games;
 
 int pkgValid(const char *pkg);
@@ -212,6 +212,10 @@ int gamesLoad(Games *g, const char *file);
 int gamesSave(const Games *g);
 Game *gamesFind(Games *g, const char *pkg);
 int gamesSet(Games *g, const char *pkg, int tweaks, int dnd, const char *profile, int thermal);
+int downscaleValid(int hundredths);
+int gamesSetDownscale(Games *g, const char *pkg, int hundredths);
+int refreshValid(int hz);
+int gamesSetRefresh(Games *g, const char *pkg, int hz);
 int planLoad(PlanCfg *p, const char *file);
 void planDefaults(PlanCfg *p);
 const Profile *planProfile(const PlanCfg *p, const char *name);
@@ -366,6 +370,24 @@ void twProbe(Ctx *c);
 int socPlan(const Ctx *c, int level, Wr *out, int max);
 int socThermal(const Ctx *c, Wr *out, int max);
 int socPpm(Wr *out, int max);
+
+void dsReset(void);
+void dsInit(Ctx *c);
+void dsTick(Ctx *c, const Fg *fg, int64_t now);
+void dsSync(Ctx *c, int64_t now);
+void dsShutdown(Ctx *c);
+int dsRecover(Ctx *c);
+void dsStatusJson(Json *j, const Ctx *c);
+int dsAvailable(void);
+
+void rfReset(void);
+void rfInit(Ctx *c);
+void rfTick(Ctx *c, const Fg *fg, int64_t now);
+void rfSync(Ctx *c, int64_t now);
+void rfShutdown(Ctx *c);
+int rfRecover(Ctx *c);
+int rfSupported(int hz);
+void rfStatusJson(Json *j, const Ctx *c);
 
 void sesInit(Ctx *c);
 int sesTick(Ctx *c, int64_t now);
