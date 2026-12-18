@@ -152,6 +152,35 @@ int fsList(const char *dir, char names[][64], int max) {
   return n;
 }
 
+int fsFindFirst(const char *const *paths, char *out, size_t n) {
+  for (int i = 0; paths && paths[i]; i++)
+    if (fsExists(paths[i])) {
+      if (out && n) snprintf(out, n, "%s", paths[i]);
+      return 1;
+    }
+  return 0;
+}
+
+int fsFindTagged(const char *dir, const char *const *tags, const char *const *skip, char *out, size_t n) {
+  static char names[256][64];
+  int count = fsList(dir, names, 256);
+  for (int i = 0; i < count; i++) {
+    char path[512];
+    int match = 0;
+    for (int k = 0; skip && skip[k]; k++)
+      if (hasText(names[i], skip[k])) match = -1;
+    if (match < 0) continue;
+    for (int k = 0; tags && tags[k]; k++)
+      if (hasText(names[i], tags[k])) { match = 1; break; }
+    if (!match) continue;
+    snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+    if (!fsExists(path)) continue;
+    if (out && n) snprintf(out, n, "%s", path);
+    return 1;
+  }
+  return 0;
+}
+
 int fsStatUid(const char *p) {
   char rp[512];
   struct stat st;

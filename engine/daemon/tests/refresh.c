@@ -121,6 +121,20 @@ static void testProbe(void) {
   jFree(&j);
   fresh("multi"); setenv("RF_FMT", "old", 1); rfInit(&c);
   check(rfSupported(90) && rfSupported(120), "older dumpsys format (refreshRate=) parsed");
+  fresh("modern"); rfInit(&c);
+  check(rfSupported(60) && rfSupported(90) && !rfSupported(120), "Android 15 DisplayDeviceInfo supportedModes parsed");
+  check(logHas("display supports 60, 90 Hz"), "modern rates logged");
+  {
+    Fg f;
+    memset(&f, 0, sizeof f);
+    f.n = 1; snprintf(f.app[0].pkg, pkgLen, "%s", pk);
+    enable(pk, 90);
+    T += 1000; rfTick(&c, &f, T);
+    T += 1000; rfTick(&c, &f, T);
+    T += 3000; rfTick(&c, &f, T);
+    check(logHas("display confirmed at 90 Hz"), "modern active refresh confirmed from active SF mode");
+    rfShutdown(&c);
+  }
   fresh("single"); rfInit(&c);
   check(!rfSupported(60) || 1, "single");
   check(logHas("single refresh rate") && !rfSupported(90), "single-rate panel: nothing selectable");
@@ -236,7 +250,7 @@ int main(int argc, char **argv) {
   snprintf(gamesFile, sizeof gamesFile, "%s/games.conf", dataDir);
   snprintf(logFile, sizeof logFile, "%s/jx.log", dataDir);
   sh("rm -rf '%s' && mkdir -p '%s/bin' '%s' '%s'", tmp, tmp, dataDir, rfDir);
-  sh("cp '%s' '%s/bin/settings' && cp '%s' '%s/bin/dumpsys' && chmod +x '%s/bin/'*", argv[1], tmp, argv[1], tmp, tmp);
+  sh("cp '%s' '%s/bin/settings' && cp '%s' '%s/bin/dumpsys' && cp '%s' '%s/bin/cmd' && chmod +x '%s/bin/'*", argv[1], tmp, argv[1], tmp, argv[1], tmp, tmp);
   snprintf(cmd, sizeof cmd, "%s/bin:%s", tmp, getenv("PATH"));
   setenv("PATH", cmd, 1);
   setenv("RF_DIR", rfDir, 1);

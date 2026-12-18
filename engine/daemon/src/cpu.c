@@ -121,48 +121,77 @@ static void findRate(Policy *p) {
   snprintf(p->rateNote, sizeof p->rateNote, "%s%s", seen ? "found: " : "no tunables directory", seen ? (tunables[0] ? tunables : "none") : "");
 }
 
+static int addPolicy(CpuTopo *t, const char *dir, int id, int dedupe) {
+  Policy *p = &t->pol[t->nPol];
+  char path[pathLen + 48], buf[256];
+  double v[maxCpus], cap;
+  int nc;
+  memset(p, 0, sizeof *p);
+  p->id = id;
+  snprintf(p->dir, sizeof p->dir, "%s", dir);
+  snprintf(path, sizeof path, "%s/related_cpus", p->dir);
+  if (fsRead(path, buf, sizeof buf) <= 0) {
+    snprintf(path, sizeof path, "%s/affected_cpus", p->dir);
+    if (fsRead(path, buf, sizeof buf) <= 0) return 0;
+  }
+  nc = parseNums(buf, v, maxCpus);
+  for (int k = 0; k < nc; k++)
+    if (v[k] >= 0 && v[k] < maxCpus) p->cpus[p->nCpu++] = (int)v[k];
+  if (!p->nCpu) return 0;
+  if (dedupe) {
+    for (int k = 0; k < p->nCpu; k++)
+      if (t->cpuPol[p->cpus[k]] >= 0) return 0;
+    p->id = p->cpus[0];
+  }
+  snprintf(path, sizeof path, "%s/cpuinfo_max_freq", p->dir);
+  if (fsReadNum(path, &cap) || cap <= 0) {
+    snprintf(path, sizeof path, "%s/scaling_max_freq", p->dir);
+    if (fsReadNum(path, &cap) || cap <= 0) {
+      logError("cpufreq %s: max frequency unreadable, cluster skipped", p->dir);
+      return 0;
+    }
+  }
+  p->maxKhz = (long long)cap;
+  snprintf(path, sizeof path, "%s/cpuinfo_min_freq", p->dir);
+  if (fsReadNum(path, &cap)) {
+    snprintf(path, sizeof path, "%s/scaling_min_freq", p->dir);
+    p->minKhz = fsReadNum(path, &cap) ? 0 : (long long)cap;
+  } else p->minKhz = (long long)cap;
+  snprintf(path, sizeof path, "%s/scaling_governor", p->dir);
+  fsRead(path, p->governor, sizeof p->governor);
+  snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", p->cpus[0]);
+  if (fsReadNum(path, &p->capacity) == 0 && p->capacity > 0) p->hasCap = 1;
+  readFreqList(p);
+  if (p->governor[0]) findRate(p);
+  for (int k = 0; k < p->nCpu; k++) {
+    t->cpuPol[p->cpus[k]] = t->nPol;
+    if (p->cpus[k] + 1 > t->nCpu) t->nCpu = p->cpus[k] + 1;
+  }
+  t->nPol++;
+  return 1;
+}
+
 int cpuDiscover(CpuTopo *t) {
-  char names[24][64];
+  char names[64][64];
   int n;
   memset(t, 0, sizeof *t);
   for (int i = 0; i < maxCpus; i++) t->cpuPol[i] = -1;
   n = fsList("/sys/devices/system/cpu/cpufreq", names, 24);
   for (int i = 0; i < n && t->nPol < maxPolicies; i++) {
-    Policy *p = &t->pol[t->nPol];
-    char path[pathLen + 48], buf[256];
-    double v[maxCpus], cap;
-    int nc;
+    char dir[pathLen];
     if (!hasPrefix(names[i], "policy")) continue;
-    memset(p, 0, sizeof *p);
-    p->id = atoi(names[i] + 6);
-    snprintf(p->dir, sizeof p->dir, "/sys/devices/system/cpu/cpufreq/%s", names[i]);
-    snprintf(path, sizeof path, "%s/related_cpus", p->dir);
-    if (fsRead(path, buf, sizeof buf) <= 0) {
-      snprintf(path, sizeof path, "%s/affected_cpus", p->dir);
-      if (fsRead(path, buf, sizeof buf) <= 0) continue;
+    snprintf(dir, sizeof dir, "/sys/devices/system/cpu/cpufreq/%s", names[i]);
+    addPolicy(t, dir, atoi(names[i] + 6), 0);
+  }
+  if (!t->nPol) {
+    n = fsList("/sys/devices/system/cpu", names, 64);
+    for (int i = 0; i < n && t->nPol < maxPolicies; i++) {
+      char dir[pathLen];
+      if (strncmp(names[i], "cpu", 3) || !isdigit((unsigned char)names[i][3])) continue;
+      snprintf(dir, sizeof dir, "/sys/devices/system/cpu/%s/cpufreq", names[i]);
+      if (!fsExists(dir)) continue;
+      addPolicy(t, dir, atoi(names[i] + 3), 1);
     }
-    nc = parseNums(buf, v, maxCpus);
-    for (int k = 0; k < nc; k++)
-      if (v[k] >= 0 && v[k] < maxCpus) p->cpus[p->nCpu++] = (int)v[k];
-    snprintf(path, sizeof path, "%s/cpuinfo_max_freq", p->dir);
-    if (fsReadNum(path, &cap) || cap <= 0) {
-      logError("cpufreq %s: cpuinfo_max_freq unreadable, cluster skipped", names[i]);
-      continue;
-    }
-    p->maxKhz = (long long)cap;
-    snprintf(path, sizeof path, "%s/cpuinfo_min_freq", p->dir);
-    p->minKhz = fsReadNum(path, &cap) ? 0 : (long long)cap;
-    snprintf(path, sizeof path, "%s/scaling_governor", p->dir);
-    fsRead(path, p->governor, sizeof p->governor);
-    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpu_capacity", p->cpus[0]);
-    if (p->nCpu && fsReadNum(path, &p->capacity) == 0 && p->capacity > 0) p->hasCap = 1;
-    readFreqList(p);
-    if (p->governor[0]) findRate(p);
-    for (int k = 0; k < p->nCpu; k++) {
-      t->cpuPol[p->cpus[k]] = t->nPol;
-      if (p->cpus[k] + 1 > t->nCpu) t->nCpu = p->cpus[k] + 1;
-    }
-    t->nPol++;
   }
   if (!t->nPol) logError("cpufreq policies not found: CPU tweaks and DVFS analysis unavailable");
   else assignRoles(t);

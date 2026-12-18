@@ -48,59 +48,234 @@ int rfSupported(int hz) {
   return 0;
 }
 
-static int intAfter(const char *p, const char *key, double *out) {
-  size_t n = strlen(key);
-  const char *q = strstr(p, key);
-  char *e;
-  if (!q) return 0;
-  *out = strtod(q + n, &e);
-  return e != q + n;
+typedef struct { int id, w, h, hz; } Mode;
+typedef struct { Mode m[160]; int n, defId, activeId, logical; } Modes;
+
+static int keyNum(const char *s, const char *end, const char *key, double *out) {
+  size_t kl = strlen(key);
+  for (const char *p = s; p + kl <= end; p++) {
+    const char *q;
+    char *e;
+    double v;
+    if (strncmp(p, key, kl)) continue;
+    if (p > s && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;
+    q = p + kl;
+    if (q < end && (isalnum((unsigned char)*q) || *q == '_')) continue;
+    while (q < end && (*q == ' ' || *q == '\t' || *q == '=')) q++;
+    v = strtod(q, &e);
+    if (e == q) continue;
+    *out = v;
+    return 1;
+  }
+  return 0;
 }
 
-typedef struct { int id, w, h, hz; } Mode;
+static int parseModeObj(const char *s, const char *end, Mode *m) {
+  double v;
+  m->id = -1;
+  m->w = m->h = m->hz = 0;
+  if (keyNum(s, end, "id", &v)) m->id = (int)lround(v);
+  if (keyNum(s, end, "width", &v)) m->w = (int)lround(v);
+  if (keyNum(s, end, "height", &v)) m->h = (int)lround(v);
+  if (!(keyNum(s, end, "fps", &v) || keyNum(s, end, "refreshRate", &v) ||
+        keyNum(s, end, "peakRefreshRate", &v) || keyNum(s, end, "vsyncRate", &v) || keyNum(s, end, "vsync", &v)))
+    return 0;
+  m->hz = (int)lround(v);
+  return m->hz > 0;
+}
 
-static int fpsOf(const char *line, double *v) { return intAfter(line, "fps=", v) || intAfter(line, "refreshRate=", v); }
+static int parseModeAt(const char *start, const char *end, Mode *m, const char **after) {
+  const char *p;
+  int depth = 0;
+  if (!start || start >= end || *start != '{') return 0;
+  for (p = start; p < end; p++) {
+    if (*p == '{') depth++;
+    else if (*p == '}' && --depth == 0) {
+      *after = p + 1;
+      return parseModeObj(start, p + 1, m);
+    }
+  }
+  return 0;
+}
+
+static int parseModeList(const char *p, const char *end, Mode *out, int max) {
+  int n = 0;
+  const char *q = p;
+  while (q < end) {
+    const char *after;
+    Mode m;
+    while (q < end && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r' || *q == ',')) q++;
+    if (q >= end || *q != '{') break;
+    if (!parseModeAt(q, end, &m, &after)) { q++; continue; }
+    q = after;
+    if (n < max && m.hz > 0) out[n++] = m;
+  }
+  return n;
+}
+
+static const char *lineEnd(const char *p, const char *end) {
+  const char *e = memchr(p, '\n', (size_t)(end - p));
+  return e ? e : end;
+}
+
+static const char *modeListOpen(const char *ls, const char *le) {
+  const char *p = ls;
+  while ((p = strstr(p, "supportedModes")) && p < le) {
+    const char *q = p + 14;
+    while (q < le && (*q == ' ' || *q == '\t')) q++;
+    if (q < le && *q == '[') return q;
+    p += 14;
+  }
+  return NULL;
+}
+
+static const char *blockClose(const char *open, const char *end) {
+  int depth = 1;
+  for (const char *p = open + 1; p < end; p++) {
+    if (*p == '[') depth++;
+    else if (*p == ']' && --depth == 0) return p;
+  }
+  return NULL;
+}
+
+static int modesFromTag(const char *out, const char *end, const char *tag, const char *activeKey, const char *defKey, Modes *r) {
+  int have = 0;
+  for (const char *p = out; (p = strstr(p, tag)) && p < end; p += strlen(tag)) {
+    const char *le = lineEnd(p, end), *open, *close;
+    Modes cur;
+    double v;
+    memset(&cur, 0, sizeof cur);
+    cur.activeId = cur.defId = -1;
+    open = modeListOpen(p, le);
+    if (!open || !(close = blockClose(open, end))) continue;
+    cur.n = parseModeList(open + 1, close, cur.m, 160);
+    if (!cur.n) continue;
+    cur.logical = 1;
+    if (keyNum(p, le, activeKey, &v)) cur.activeId = (int)lround(v);
+    if (keyNum(p, le, defKey, &v)) cur.defId = (int)lround(v);
+    if (!have) { *r = cur; have = 1; }
+    if (hasText(p, "INTERNAL") || hasText(p, "Built-in Screen")) { *r = cur; return 1; }
+  }
+  return have;
+}
+
+static int modesFromRecords(const char *out, const char *end, Modes *r) {
+  for (const char *p = out; (p = strstr(p, "DisplayModeRecord")) && p < end; p += 17) {
+    const char *le = lineEnd(p, end), *m = strstr(p, "mMode="), *b;
+    const char *after;
+    Mode mode;
+    if (!m || m >= le || !(b = strchr(m, '{')) || b >= le) continue;
+    if (!parseModeAt(b, le, &mode, &after) || mode.hz <= 0 || r->n >= 160) continue;
+    r->m[r->n++] = mode;
+  }
+  if (r->n) r->logical = 1;
+  return r->n > 0;
+}
+
+static int modesFromLegacy(const char *out, const char *end, Modes *r) {
+  for (const char *p = out; (p = strstr(p, "DisplayMode{")) && p < end; p += 11) {
+    const char *le = lineEnd(p, end), *after;
+    Mode mode;
+    if (!parseModeAt(p + 11, le, &mode, &after) || mode.hz <= 0 || r->n >= 160) continue;
+    r->m[r->n++] = mode;
+  }
+  if (r->n) r->logical = 1;
+  return r->n > 0;
+}
+
+static int parseDisplay(const char *out, Modes *r) {
+  static const char *const activeKeys[] = { "mActiveModeId", "activeModeId", NULL };
+  static const char *const defKeys[] = { "mDefaultModeId", "defaultModeId", NULL };
+  const char *end = out + strlen(out);
+  double v;
+  memset(r, 0, sizeof *r);
+  r->activeId = r->defId = -1;
+  if (!modesFromTag(out, end, "DisplayDeviceInfo", "modeId", "defaultModeId", r) &&
+      !modesFromTag(out, end, "DisplayInfo", "mode", "defaultMode", r) &&
+      !modesFromRecords(out, end, r) && !modesFromLegacy(out, end, r))
+    return 0;
+  for (int i = 0; r->activeId < 0 && activeKeys[i]; i++)
+    if (keyNum(out, end, activeKeys[i], &v)) r->activeId = (int)lround(v);
+  for (int i = 0; r->defId < 0 && defKeys[i]; i++)
+    if (keyNum(out, end, defKeys[i], &v)) r->defId = (int)lround(v);
+  return r->n > 0;
+}
+
+static int readDisplaySource(int which, char *out, size_t n) {
+  static char *const dumpsys[] = { "dumpsys", "display", NULL };
+  static char *const getDisplays[] = { "cmd", "display", "get-displays", NULL };
+  static char *const sf[] = { "dumpsys", "SurfaceFlinger", NULL };
+  static char *const window[] = { "dumpsys", "window", "displays", NULL };
+  char *const *av = which == 0 ? dumpsys : which == 1 ? getDisplays : which == 2 ? sf : window;
+  int rc = shRun(av, 6000, out, n);
+  return (rc == 0 || out[0]) && out[0];
+}
+
+static int activeFromModeId(const Modes *r, int id) {
+  for (int i = 0; i < r->n; i++)
+    if (r->m[i].id == id) return r->m[i].hz;
+  return -1;
+}
+
+static int activeHzFromText(const char *out) {
+  const char *end = out + strlen(out), *p;
+  Modes r;
+  double v;
+  if (parseDisplay(out, &r) && r.logical && r.activeId >= 0) {
+    int hz = activeFromModeId(&r, r.activeId);
+    if (hz > 0) return hz;
+  }
+  p = strstr(out, "mActiveSfDisplayMode=");
+  if (p && p < end) {
+    const char *le = lineEnd(p, end), *b = strchr(p, '{'), *after;
+    Mode m;
+    if (b && b < le && parseModeAt(b, le, &m, &after)) return m.hz;
+  }
+  if (keyNum(out, end, "mActiveRenderFrameRate", &v)) return (int)lround(v);
+  if (keyNum(out, end, "renderFrameRate", &v)) return (int)lround(v);
+  return -1;
+}
+
+static int activeHz(void) {
+  static char out[dumpLen];
+  for (int i = 0; i < 4; i++) {
+    int hz;
+    out[0] = 0;
+    if (!readDisplaySource(i, out, sizeof out)) continue;
+    hz = activeHzFromText(out);
+    if (hz > 0) return hz;
+  }
+  return -1;
+}
 
 static void probe(void) {
   static char out[dumpLen];
-  static Mode modes[128];
-  char *av[] = { "dumpsys", "display", NULL };
-  int nm = 0, defId = -1, w = 0, h = 0;
-  double v;
-  const char *p;
+  Modes r;
+  int w = 0, h = 0;
   memset(&cfg, 0, sizeof cfg);
   cfg.probedAt = nowMs();
-  if (shRun(av, 6000, out, sizeof out) != 0 || !out[0]) {
-    snprintf(cfg.reason, sizeof cfg.reason, "Display service not readable");
-    return;
+  for (int src = 0; src < 4; src++) {
+    out[0] = 0;
+    if (!readDisplaySource(src, out, sizeof out)) continue;
+    if (!parseDisplay(out, &r)) continue;
+    if (r.defId >= 0)
+      for (int i = 0; i < r.n; i++)
+        if (r.m[i].id == r.defId) { w = r.m[i].w; h = r.m[i].h; break; }
+    if (!w)
+      for (int i = 0; i < r.n; i++)
+        if (r.m[i].w && r.m[i].h) { w = r.m[i].w; h = r.m[i].h; break; }
+    for (int i = 0; i < r.n; i++) {
+      int dup = 0;
+      if ((w && r.m[i].w != w) || (h && r.m[i].h != h) || r.m[i].hz < 24 || r.m[i].hz > 240) continue;
+      for (int k = 0; k < cfg.n; k++) dup |= cfg.rates[k] == r.m[i].hz;
+      if (dup || cfg.n >= maxRates) continue;
+      cfg.rates[cfg.n++] = r.m[i].hz;
+    }
+    if (cfg.n) break;
   }
-  for (p = out; (p = strstr(p, "DisplayMode{")) && nm < 128; p += 12) {
-    char line[320];
-    size_t i = 0;
-    Mode m = { -1, 0, 0, 0 };
-    while (p[i] && p[i] != '\n' && p[i] != '}' && i + 1 < sizeof line) { line[i] = p[i]; i++; }
-    line[i] = 0;
-    if (!fpsOf(line, &v)) continue;
-    m.hz = (int)lround(v);
-    if (intAfter(line, "id=", &v)) m.id = (int)v;
-    if (intAfter(line, "width=", &v)) m.w = (int)v;
-    if (intAfter(line, "height=", &v)) m.h = (int)v;
-    modes[nm++] = m;
-  }
-  if (!nm) {
+  if (!cfg.n) {
     snprintf(cfg.reason, sizeof cfg.reason, "Could not read supported display modes");
     return;
-  }
-  if (intAfter(out, "mDefaultModeId=", &v) || intAfter(out, "defaultModeId=", &v)) defId = (int)v;
-  for (int i = 0; i < nm; i++)
-    if (modes[i].id == defId) { w = modes[i].w; h = modes[i].h; break; }
-  if (!w) { w = modes[0].w; h = modes[0].h; }
-  for (int i = 0; i < nm; i++) {
-    int dup = 0;
-    if ((w && modes[i].w != w) || (h && modes[i].h != h) || modes[i].hz < 24 || modes[i].hz > 240) continue;
-    for (int k = 0; k < cfg.n; k++) dup |= cfg.rates[k] == modes[i].hz;
-    if (dup || cfg.n >= maxRates) continue;
-    cfg.rates[cfg.n++] = modes[i].hz;
   }
   for (int i = 1; i < cfg.n; i++)
     for (int k = i; k > 0 && cfg.rates[k - 1] > cfg.rates[k]; k--) { int t = cfg.rates[k]; cfg.rates[k] = cfg.rates[k - 1]; cfg.rates[k - 1] = t; }
@@ -110,26 +285,6 @@ static void probe(void) {
     return;
   }
   cfg.avail = 1;
-}
-
-static int activeHz(void) {
-  static char out[dumpLen];
-  char *av[] = { "dumpsys", "display", NULL };
-  double v;
-  int id = -1;
-  const char *p;
-  if (shRun(av, 6000, out, sizeof out) != 0) return -1;
-  if (!(intAfter(out, "mActiveModeId=", &v) || intAfter(out, "activeModeId=", &v))) return -1;
-  id = (int)v;
-  for (p = out; (p = strstr(p, "DisplayMode{")); p += 12) {
-    char line[320];
-    size_t i = 0;
-    double f, mid;
-    while (p[i] && p[i] != '\n' && p[i] != '}' && i + 1 < sizeof line) { line[i] = p[i]; i++; }
-    line[i] = 0;
-    if (intAfter(line, "id=", &mid) && (int)mid == id && fpsOf(line, &f)) return (int)lround(f);
-  }
-  return -1;
 }
 
 static int getSetting(const char *key, char *out) {

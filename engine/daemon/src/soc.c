@@ -70,17 +70,10 @@ static void devfreqFloor(List *l, const char *const *tags, int level) {
 
 static int maliDir(char *out, size_t n) {
   static const char *const roots[] = { "/sys/devices/platform", "/sys/devices/platform/soc", NULL };
-  static char names[512][64];
-  for (int r = 0; roots[r]; r++) {
-    int cnt = fsList(roots[r], names, 512);
-    for (int i = 0; i < cnt; i++) {
-      size_t len = strlen(names[i]);
-      if (len > 5 && !strcmp(names[i] + len - 5, ".mali")) {
-        snprintf(out, n, "%s/%s", roots[r], names[i]);
-        return 1;
-      }
-    }
-  }
+  static const char *const tags[] = { "mali", NULL };
+  static const char *const skip[] = { "bw", "bus", "ddr", "mem", NULL };
+  for (int r = 0; roots[r]; r++)
+    if (fsFindTagged(roots[r], tags, skip, out, n)) return 1;
   return 0;
 }
 
@@ -344,10 +337,9 @@ int socPlan(const Ctx *c, int level, Wr *out, int max) {
   List l = { out, 0, max };
   for (int i = 0; i < c->topo.nPol; i++) {
     char path[pathLen], val[valLen];
-    int id = c->topo.pol[i].id;
-    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_governor", id);
+    snprintf(path, sizeof path, "%s/scaling_governor", c->topo.pol[i].dir);
     if (level > 1) put(&l, path, "performance", "");
-    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpufreq/policy%d/scaling_max_freq", id);
+    snprintf(path, sizeof path, "%s/scaling_max_freq", c->topo.pol[i].dir);
     snprintf(val, sizeof val, "%lld", c->topo.pol[i].maxKhz);
     put(&l, path, val, "");
   }
@@ -366,12 +358,17 @@ int socPlan(const Ctx *c, int level, Wr *out, int max) {
 
 static void thermalPolicy(List *l) {
   static char names[128][64];
-  int n = fsList("/sys/class/thermal", names, 128);
-  for (int i = 0; i < n; i++) {
-    char path[pathLen], cur[valLen];
-    if (!hasPrefix(names[i], "thermal_zone")) continue;
-    snprintf(path, sizeof path, "/sys/class/thermal/%s/policy", names[i]);
-    if (fsRead(path, cur, sizeof cur) > 0 && strcmp(cur, "step_wise")) put(l, path, "step_wise", "");
+  static const char *const roots[] = { "/sys/class/thermal", "/sys/devices/virtual/thermal", NULL };
+  for (int r = 0; roots[r]; r++) {
+    int n = fsList(roots[r], names, 128);
+    if (!n) continue;
+    for (int i = 0; i < n; i++) {
+      char path[pathLen], cur[valLen];
+      if (!hasPrefix(names[i], "thermal_zone")) continue;
+      snprintf(path, sizeof path, "%s/%s/policy", roots[r], names[i]);
+      if (fsRead(path, cur, sizeof cur) > 0 && strcmp(cur, "step_wise")) put(l, path, "step_wise", "");
+    }
+    break;
   }
 }
 

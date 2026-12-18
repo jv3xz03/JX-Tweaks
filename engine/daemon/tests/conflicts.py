@@ -122,6 +122,7 @@ try:
     check("it keeps running in the background and rewrites CPU frequency and scheduler, memory reclaim and swap" in out, "reason lists what the loop module rewrites")
     check("rewrites CPU frequency and scheduler, GPU frequency" in out, "binary module reason lists CPU and GPU")
     check("Vol Up   = continue and uninstall" in out and "Vol Down = continue and keep" in out, "both options explained")
+    check("No key in 20s continues and uninstalls them" in out, "timeout default explained")
     check("restores the originals" in out, "why it matters explained")
     for mid in flagged:
         check(os.path.exists(mods + "/%s/remove" % mid), "%s marked for removal after Vol Up" % mid)
@@ -141,8 +142,13 @@ try:
 
     mods = build()
     r, log = install(mods, "none")
-    check(r.returncode == 0 and "No key pressed: keeping" in r.stdout and not os.path.exists(mods + "/looptuner/remove"), "no key keeps modules")
-    check("no key pressed" in log, "timeout logged")
+    check(r.returncode == 0 and "No key pressed: uninstalling" in r.stdout, "no key continues and uninstalls")
+    for mid in flagged:
+        check(os.path.exists(mods + "/%s/remove" % mid), "no key removes %s" % mid)
+    for mid in notFlagged:
+        check(not os.path.exists(mods + "/%s/remove" % mid) or mid == "gonetuner", "no key leaves %s untouched" % mid)
+    check("removing bintuner looptuner at reboot, no key pressed" in log or "removing looptuner bintuner at reboot, no key pressed" in log, "timeout logged: " + log)
+    check("complete, reboot to activate" in log, "install completes after timeout")
 
     # real key path: fake getevent prints a touch event, then volume up
     bindir = tmp + "/fakebin"
@@ -160,7 +166,7 @@ try:
     write(tmp + "/n", "0")
     write(bindir + "/getevent", '#!/bin/sh\nsleep 1\necho "EV_KEY       KEY_VOLUMEUP         UP"\n', 0o755)
     r, log = install(mods, None, bindir, 3)
-    check("No key pressed" in r.stdout and not os.path.exists(mods + "/looptuner/remove"), "key release alone is ignored, times out safely")
+    check("No key pressed: uninstalling" in r.stdout and os.path.exists(mods + "/looptuner/remove"), "key release alone is ignored and timeout uninstalls")
 
     # clean device
     clean = tmp + "/cleanmods"

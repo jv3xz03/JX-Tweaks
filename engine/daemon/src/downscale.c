@@ -86,9 +86,13 @@ static void probe(void) {
   static char out[outLen];
   char *av[] = { "cmd", "game", "help", NULL };
   const char *at;
+  int rc;
   memset(&cfg, 0, sizeof cfg);
   cfg.probedAt = nowMs();
-  if (shRun(av, 4000, out, sizeof out) != 0 || !out[0]) {
+  out[0] = 0;
+  rc = shRun(av, 4000, out, sizeof out);
+  if (!out[0] || findCi(out, "Can't find service", &at) || findCi(out, "Unknown service", &at) ||
+      (rc != 0 && !findCi(out, "Game manager", &at) && !findCi(out, "downscale", &at))) {
     snprintf(cfg.reason, sizeof cfg.reason, "GameManager service not available on this device");
     return;
   }

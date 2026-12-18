@@ -389,8 +389,9 @@ details[open] .chev { transform: rotate(180deg); }
 .rfSelect:disabled { opacity: 0.5; cursor: default; }
 .rfSelect:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 
-.launchRow { display: flex; justify-content: flex-end; padding: 4px 0 8px; }
-.launchBtn { position: relative; overflow: hidden; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; color: var(--pri); cursor: pointer; }
-.launchBtn .ic { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-.launchBtn:active { transform: scale(0.93); }
-.launchBtn:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+.launchRow { padding: 12px 0 8px; border-top: 1px solid var(--line); }
+.launchBtn { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 18px; border-radius: 12px; background: var(--pri); color: var(--onPri); font: 500 15px/20px var(--sans); cursor: pointer; }
+.launchBtn .ic { flex: none; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.launchBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.launchBtn:active { transform: scale(0.98); }
+.launchBtn:focus-visible { outline: 2px solid var(--pri); outline-offset: 3px; }

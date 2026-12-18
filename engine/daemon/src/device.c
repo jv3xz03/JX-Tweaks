@@ -86,29 +86,67 @@ static void cpuInfoHardware(char *out, size_t n) {
   trimEnd(out);
 }
 
+static int gpuInfoFrom(const char *dir, char *out, size_t n) {
+  static const char *const files[] = { "gpuinfo", "gpu_model", "gpu_info", "model", NULL };
+  char path[512];
+  for (int i = 0; files[i]; i++) {
+    snprintf(path, sizeof path, "%s/%s", dir, files[i]);
+    if (fsRead(path, out, n) > 0 && out[0]) { trimEnd(out); return 1; }
+  }
+  return 0;
+}
+
+static void setGpu(Device *d, const char *name, const char *path) {
+  const char *v = hasText(name, "adreno") || (path && hasText(path, "kgsl")) ? "adreno" :
+                  hasText(name, "mali") || (path && hasText(path, "mali")) ? "mali" :
+                  hasText(name, "powervr") || hasText(name, "pvr") ? "powervr" :
+                  hasText(name, "xclipse") ? "xclipse" : "unknown";
+  snprintf(d->gpuName, sizeof d->gpuName, "%s", name);
+  snprintf(d->gpuVendor, sizeof d->gpuVendor, "%s", v);
+}
+
 static void detectGpu(Device *d) {
-  char b[96];
+  static const char *const kgslCandidates[] = {
+    "/sys/class/kgsl/kgsl-3d0/gpu_model", "/sys/class/kgsl/kgsl-3d0/gpuinfo",
+    "/sys/class/kgsl/kgsl-3d0/device/gpu_model", NULL
+  };
+  static const char *const mali[] = {
+    "/sys/class/misc/mali0/device/gpuinfo", "/sys/devices/platform/mali/gpuinfo",
+    "/sys/kernel/gpu/gpuinfo", "/sys/kernel/gpu/gpu_model", NULL
+  };
+  static const char *const roots[] = { "/sys/class/kgsl", "/sys/class/devfreq", "/sys/devices/platform", "/sys/devices/platform/soc", NULL };
+  static const char *const tags[] = { "kgsl", "mali", "gpu", "g3d", "adreno", NULL };
+  static const char *const skip[] = { "bw", "bus", "ddr", "mem", "cache", "llcc", "cpu", "dvfsrc", NULL };
+  static char names[256][64];
+  char b[160], path[512], dir[pathLen];
   d->gpuName[0] = 0;
   d->gpuVendor[0] = 0;
-  if (fsRead("/sys/class/kgsl/kgsl-3d0/gpu_model", b, sizeof b) > 0) {
-    snprintf(d->gpuName, sizeof d->gpuName, "%s", b);
-    snprintf(d->gpuVendor, sizeof d->gpuVendor, "adreno");
+  if (fsFindFirst(kgslCandidates, path, sizeof path) && fsRead(path, b, sizeof b) > 0) {
+    setGpu(d, b, path);
     return;
   }
-  static const char *const mali[] = {
-    "/sys/class/misc/mali0/device/gpuinfo", "/sys/devices/platform/mali/gpuinfo", NULL
-  };
-  for (int i = 0; mali[i]; i++)
-    if (fsRead(mali[i], b, sizeof b) > 0) {
-      snprintf(d->gpuName, sizeof d->gpuName, "%s", b);
-      snprintf(d->gpuVendor, sizeof d->gpuVendor, "mali");
-      return;
+  if (fsFindFirst(mali, path, sizeof path) && fsRead(path, b, sizeof b) > 0) {
+    setGpu(d, b, path);
+    return;
+  }
+  for (int r = 0; roots[r]; r++) {
+    int count = fsList(roots[r], names, 256);
+    for (int i = 0; i < count; i++) {
+      int match = 0;
+      for (int k = 0; skip[k]; k++)
+        if (hasText(names[i], skip[k])) { match = -1; break; }
+      if (match < 0) continue;
+      for (int k = 0; tags[k]; k++)
+        if (hasText(names[i], tags[k])) { match = 1; break; }
+      if (!match) continue;
+      snprintf(dir, sizeof dir, "%s/%s", roots[r], names[i]);
+      if (gpuInfoFrom(dir, b, sizeof b)) { setGpu(d, b, dir); return; }
     }
+  }
   prop("ro.hardware.egl", b, sizeof b);
   if (!b[0]) prop("ro.hardware.vulkan", b, sizeof b);
   if (b[0] && strcmp(b, "emulation")) {
-    snprintf(d->gpuName, sizeof d->gpuName, "%s", b);
-    snprintf(d->gpuVendor, sizeof d->gpuVendor, "%s", b);
+    setGpu(d, b, NULL);
     return;
   }
   logError("GPU detection failed: no kgsl, mali or egl property found");

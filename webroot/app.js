@@ -379,13 +379,14 @@ By Jv3xz0
     const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, c);
     const noThermal = thermalOk === false && !cur.thermal;
     const hint = noThermal ? 'Not supported on this device' : 'Cutoff restores stock at 47 °C battery';
-    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="launchRow"><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '</button></div><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
+    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
       '<div class="line"><span>Turn on DND</span>' + switchBtn('dnd', cur.dnd, 'Turn on DND') + '</div>' +
       '<div class="line"><span>Disable Thermal Throttling<em>' + hint + '</em></span>' + switchBtn('thermal', cur.thermal, 'Disable Thermal Throttling', noThermal) + '</div>' +
       downscaleLines(a.pkg, cur, ds) +
       refreshLine(a.pkg, cur, rf) +
       '<div class="line stack"><span>Profile</span><div class="choice" role="radiogroup" aria-label="Profile">' + profiles.map((p) => '<button type="button" class="rip" role="radio" data-act="profile" data-profile="' + p + '" aria-checked="' +
-        (cur.profile === p ? 'true' : 'false') + '"><i></i><span><b>' + cap(p) + '</b><em>' + profileNotes[p] + '</em></span></button>').join('') + '</div></div></div></div></div>' : '';
+        (cur.profile === p ? 'true' : 'false') + '"><i></i><span><b>' + cap(p) + '</b><em>' + profileNotes[p] + '</em></span></button>').join('') + '</div></div>' +
+      '<div class="launchRow"><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '<span>Launch ' + esc(a.label) + '</span></button></div></div></div></div>' : '';
     return '<div class="app spotlight' + (open ? ' open' : '') + '" data-pkg="' + esc(a.pkg) + '"><button type="button" class="appHead rip" data-act="open" aria-expanded="' + (open ? 'true' : 'false') +
       '"><span class="avatar" data-l="' + letter + '">' + img + '</span><span class="appText"><span class="appName">' + esc(a.label) + '</span>' +
       (a.label !== a.pkg ? '<span class="appPkg">' + esc(a.pkg) + '</span>' : '') + meta + '</span><span class="appTags">' + tags + '</span>' + chevron + '</button>' + panel + '</div>';

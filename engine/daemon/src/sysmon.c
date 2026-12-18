@@ -57,11 +57,22 @@ static int genericScan(Gpu *g) {
     if (genericIn(g, dir)) return 1;
   }
   if (genericIn(g, "/sys/class/misc/mali0/device")) return 1;
-  n = fsList("/sys/devices/platform", names, 256);
-  for (int i = 0; i < n; i++) {
-    if (!nameHasAny(names[i], tags) || nameHasAny(names[i], skip)) continue;
-    snprintf(dir, sizeof dir, "/sys/devices/platform/%s", names[i]);
-    if (genericIn(g, dir)) return 1;
+  if (genericIn(g, "/sys/kernel/gpu")) return 1;
+  {
+    static const char *const roots[] = { "/sys/devices/platform", "/sys/devices/platform/soc", NULL };
+    for (int r = 0; roots[r]; r++) {
+      n = fsList(roots[r], names, 256);
+      for (int i = 0; i < n; i++) {
+        if (!nameHasAny(names[i], tags) || nameHasAny(names[i], skip)) continue;
+        snprintf(dir, sizeof dir, "%s/%s", roots[r], names[i]);
+        if (genericIn(g, dir)) return 1;
+      }
+    }
+  }
+  {
+    static const char *const kgslTags[] = { "kgsl", "3d", NULL };
+    char kgsl[pathLen];
+    if (fsFindTagged("/sys/class/kgsl", kgslTags, NULL, kgsl, sizeof kgsl) && genericIn(g, kgsl)) return 1;
   }
   return 0;
 }
@@ -368,14 +379,19 @@ static void zoneNote(Thermal *t, const char *type) {
 
 int thermDiscover(Thermal *t) {
   static char names[512][64];
-  char path[96], type[48], socPath[96] = "";
-  int n = fsList("/sys/class/thermal", names, 512);
+  char path[pathLen], type[48], socPath[pathLen] = "";
+  const char *root = "/sys/class/thermal";
+  int n = fsList(root, names, 512);
   memset(t, 0, sizeof *t);
+  if (!n) {
+    root = "/sys/devices/virtual/thermal";
+    n = fsList(root, names, 512);
+  }
   for (int i = 0; i < n; i++) {
     if (!hasPrefix(names[i], "thermal_zone")) continue;
-    snprintf(path, sizeof path, "/sys/class/thermal/%s/type", names[i]);
+    snprintf(path, sizeof path, "%s/%s/type", root, names[i]);
     if (fsRead(path, type, sizeof type) <= 0) continue;
-    snprintf(path, sizeof path, "/sys/class/thermal/%s/temp", names[i]);
+    snprintf(path, sizeof path, "%s/%s/temp", root, names[i]);
     zoneNote(t, type);
     if (zoneIsGpu(type)) {
       if (t->nGpu < 3) snprintf(t->gpu[t->nGpu++], pathLen, "%s", path);
@@ -395,9 +411,23 @@ int thermDiscover(Thermal *t) {
     snprintf(t->gpu[t->nGpu++], pathLen, "%s", socPath);
     t->gpuShared = 1;
   }
-  if (fsExists("/sys/class/power_supply/battery/temp")) snprintf(t->bat, sizeof t->bat, "/sys/class/power_supply/battery/temp");
-  if (fsExists("/sys/class/power_supply/battery/capacity")) snprintf(t->batCap, sizeof t->batCap, "/sys/class/power_supply/battery/capacity");
-  if (fsExists("/sys/class/power_supply/battery/status")) snprintf(t->batStatus, sizeof t->batStatus, "/sys/class/power_supply/battery/status");
+  {
+    static char ps[128][64];
+    int pn = fsList("/sys/class/power_supply", ps, 128);
+    for (int i = 0; i < pn; i++) {
+      char p[pathLen];
+      if (!hasText(ps[i], "battery") && !hasText(ps[i], "bms") && !hasPrefix(ps[i], "bat")) continue;
+      snprintf(p, sizeof p, "/sys/class/power_supply/%s/temp", ps[i]);
+      if (!t->bat[0] && fsExists(p)) snprintf(t->bat, sizeof t->bat, "%s", p);
+      snprintf(p, sizeof p, "/sys/class/power_supply/%s/capacity", ps[i]);
+      if (!t->batCap[0] && fsExists(p)) snprintf(t->batCap, sizeof t->batCap, "%s", p);
+      snprintf(p, sizeof p, "/sys/class/power_supply/%s/status", ps[i]);
+      if (!t->batStatus[0] && fsExists(p)) snprintf(t->batStatus, sizeof t->batStatus, "%s", p);
+    }
+  }
+  if (!t->bat[0] && fsExists("/sys/class/power_supply/battery/temp")) snprintf(t->bat, sizeof t->bat, "/sys/class/power_supply/battery/temp");
+  if (!t->batCap[0] && fsExists("/sys/class/power_supply/battery/capacity")) snprintf(t->batCap, sizeof t->batCap, "/sys/class/power_supply/battery/capacity");
+  if (!t->batStatus[0] && fsExists("/sys/class/power_supply/battery/status")) snprintf(t->batStatus, sizeof t->batStatus, "/sys/class/power_supply/battery/status");
   if (!t->nCpu) logError("CPU thermal zones not found: CPU temperature unavailable (zones: %s)", t->zones[0] ? t->zones : "none");
   else if (t->cpuShared) logSuccess("CPU thermal zone not found: using the SoC sensor for CPU temperature");
   if (!t->nGpu) logError("GPU thermal zones not found: GPU temperature unavailable (zones: %s)", t->zones[0] ? t->zones : "none");

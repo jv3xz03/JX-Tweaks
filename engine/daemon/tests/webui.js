@@ -79,6 +79,7 @@ ok(html.indexOf('<img src=x') < 0 && html.indexOf('&lt;img') >= 0, 'labels are e
 ok(html.indexOf('aria-checked="true"') >= 0 && html.indexOf('Apply Tweaks') >= 0 && html.indexOf('Turn on DND') >= 0, 'per game toggles');
 ok(html.indexOf('Running') >= 0 && html.indexOf('ksu://icon/com.game.x') >= 0, 'running tag and icon');
 ok(html.indexOf('Disable Thermal Throttling') >= 0 && html.indexOf('Cutoff') >= 0, 'thermal toggle and Cutoff hint');
+ok(html.indexOf('class="launchRow"') >= 0 && html.indexOf('aria-label="Launch ') >= 0 && html.indexOf('<span>Launch ') >= 0, 'launch action is integrated as a labelled full-width button');
 ok(ui.renderApps(list, cfg, 'com.game.x', '', false, false).indexOf(' disabled></button>') >= 0, 'unsupported thermal toggle disabled');
 ok(ui.renderApps([], {}, null, '', false).indexOf('No apps match') >= 0, 'empty list state');
 

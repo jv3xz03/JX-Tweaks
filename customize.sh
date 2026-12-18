@@ -67,9 +67,14 @@ if [ "$BOOTMODE" = "true" ] || [ -n "$JX_MODULES" ]; then
     ui_print "- JX Tweaks sets the same values while a game runs, then restores the originals."
     ui_print "  Two tuners overwriting each other cause unstable clocks, failed tweak tests and wrong restores."
     ui_print "- Vol Up   = continue and uninstall the module(s) above (removed at reboot)"
-    ui_print "- Vol Down = continue and keep them (no key in ${JX_KEY_TIMEOUT:-20}s keeps them)"
+    ui_print "- Vol Down = continue and keep them"
+    ui_print "- No key in ${JX_KEY_TIMEOUT:-20}s continues and uninstalls them"
     key=$(jxWaitKey "${JX_KEY_TIMEOUT:-20}")
     case $key in
+      down)
+        ui_print "- Keeping the conflicting module(s)"
+        conflictLog="conflict check: kept$(printf ' %s' $conflictIds) by choice"
+        ;;
       up)
         while IFS='|' read -r cId cName cCats; do
           : > "$modulesDir/$cId/remove"
@@ -77,13 +82,13 @@ if [ "$BOOTMODE" = "true" ] || [ -n "$JX_MODULES" ]; then
         done < "$conflictFile"
         conflictLog="conflict check: removing$(printf ' %s' $conflictIds) at reboot by choice"
         ;;
-      down)
-        ui_print "- Keeping the conflicting module(s)"
-        conflictLog="conflict check: kept$(printf ' %s' $conflictIds) by choice"
-        ;;
       *)
-        ui_print "- No key pressed: keeping the conflicting module(s)"
-        conflictLog="conflict check: kept$(printf ' %s' $conflictIds), no key pressed"
+        while IFS='|' read -r cId cName cCats; do
+          : > "$modulesDir/$cId/remove"
+          ui_print "- $cName will be removed at the next reboot"
+        done < "$conflictFile"
+        ui_print "- No key pressed: uninstalling the conflicting module(s)"
+        conflictLog="conflict check: removing$(printf ' %s' $conflictIds) at reboot, no key pressed"
         ;;
     esac
   else

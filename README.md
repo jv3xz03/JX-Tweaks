@@ -30,7 +30,7 @@ Flash the downloaded zip in your root manager. Only download from this link or f
 - Optional per-game Disable Thermal Throttling and Do Not Disturb switches.
 - Optional per-game **Enable Downscaling** (0.10x to 1.00x in 0.05 steps) through Android's GameManager. Applied when the game starts, the game restarts once, restored to 1.00x when the game exits, the daemon stops, or after a crash. The device decides the accepted range (stock Android accepts 0.30x to 0.90x on Android 13 and newer; Android 12 cannot be verified and is reported unsupported). Works without Apply Tweaks.
 - Optional per-game **Lock Refresh Rate**. The dropdown lists only the rates the panel reports. Held while the game runs, original settings restored afterwards. Some phones use their own refresh rate control and ignore the lock; JX Tweaks reports it when the display does not follow.
-- The installer checks other root modules. A module that keeps running in the background and rewrites the same kernel settings is named with the reason. Vol Up continues and uninstalls it (removed at reboot), Vol Down continues and keeps it.
+- The installer checks other root modules. A module that keeps running in the background and rewrites the same kernel settings is named with the reason. Vol Up continues and uninstalls it (removed at reboot), Vol Down continues and keeps it. With no key press the 20-second prompt times out, continues, and uninstalls the conflicting module.
 - Match timeline sampling (every 2 seconds, can be turned off).
 
 Tweak groups: CPU floor, CPU rate, top-app uclamp, GPU floor, memory reclaim, memory swap, I/O read-ahead, I/O scheduler and SoC tuning. Groups the device does not support are skipped automatically.

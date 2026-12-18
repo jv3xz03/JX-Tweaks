@@ -35,6 +35,8 @@ int fsExists(const char *path);
 int fsMode(const char *path);
 void fsChmod(const char *path, int mode);
 int fsList(const char *dir, char names[][64], int max);
+int fsFindFirst(const char *const *paths, char *out, size_t n);
+int fsFindTagged(const char *dir, const char *const *tags, const char *const *skip, char *out, size_t n);
 int fsStatUid(const char *path);
 int fsWriteAtomic(const char *realPath, const char *data, int sync);
 int64_t nowMs(void);

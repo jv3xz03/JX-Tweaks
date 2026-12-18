@@ -113,6 +113,16 @@ listConfigs() {
   pkg=$1
   [ -n "$GM_NOLIST" ] && exit 255
   isNonGame "$pkg" && { echo "Package configuration not found for $pkg"; return 0; }
+  if [ "$GM_VER" = set14 ]; then
+    echo "$pkg interventions:"
+    echo "[Name:$pkg Modes: {4=[Game Mode:4,Scaling:1.0,Use Angle:false,Fps:,Loading Boost Duration:-1]"
+    [ -n "$GM_BASEVAL" ] && echo "{2=[Game Mode:2,Scaling:$GM_BASEVAL,Use Angle:false,Fps:,Loading Boost Duration:-1]"
+    if [ -f "$GM_DIR/state/$pkg" ]; then
+      echo "{1=[Game Mode:1,Scaling:$(cat "$GM_DIR/state/$pkg"),Use Angle:false,Fps:,Loading Boost Duration:-1]"
+    fi
+    echo "}]"
+    return 0
+  fi
   echo "Package: $pkg"
   echo "[Game Mode:1,Scaling:1.0,Use Angle:false,Fps:,Loading Boost Duration:-1]"
   [ -n "$GM_BASEVAL" ] && echo "[Game Mode:2,Scaling:$GM_BASEVAL,Use Angle:false,Fps:,Loading Boost Duration:-1]"
@@ -122,7 +132,7 @@ listConfigs() {
 }
 
 case $sub in
-  help) help ;;
+  help) help; exit 255 ;;
   downscale)
     [ "$GM_VER" = legacy12 ] || { echo "Unknown command: downscale"; exit 255; }
     setScale "$1" "$2" ;;
