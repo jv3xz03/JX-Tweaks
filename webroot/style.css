@@ -246,6 +246,7 @@ details[open] .chev { transform: rotate(180deg); }
 .appMeta { margin-top: 2px; font: 500 12px/16px var(--sans); color: var(--pri); }
 .appTags { display: flex; flex: none; }
 .app.open .chev { transform: rotate(180deg); }
+.panel { animation: panelIn 160ms var(--easeOut); }
 .panelWrap { min-height: 0; overflow: hidden; }
 .panelBody { padding: 0 0 6px 40px; }
 .line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; padding: 4px 0; border-top: 1px solid var(--line); }
@@ -253,19 +254,20 @@ details[open] .chev { transform: rotate(180deg); }
 .line em { display: block; margin-top: 1px; font: normal 400 11px/15px var(--sans); color: var(--muted); }
 .line.stack { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 8px 0 2px; }
 .choice { display: flex; flex-direction: column; }
-.choice button { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; min-height: 34px; }
-.choice button:active { transform: none; }
-.choice button > i { position: relative; flex: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--outline); }
-.choice button > i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--pri); transform: scale(0); }
+.choice button { position: relative; overflow: hidden; display: flex; align-items: center; gap: 10px; min-height: 34px; transition: transform 160ms var(--easeOut); }
+.choice button:active { transform: scale(0.97); }
+.choice button > i { position: relative; flex: none; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--outline); transition: box-shadow 160ms var(--ease); }
+.choice button > i::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--pri); transform: scale(0); transition: transform 160ms var(--ease); }
 .choice button[aria-checked="true"] > i { box-shadow: inset 0 0 0 1px var(--pri); }
 .choice button[aria-checked="true"] > i::after { transform: scale(1); }
 .choice b { display: block; font: 400 13px/18px var(--sans); }
 .choice em { display: block; margin-top: 1px; font: normal 400 11px/15px var(--sans); color: var(--muted); }
 
-.switch { position: relative; flex: none; width: 38px; height: 22px; border-radius: 11px; background: transparent; box-shadow: inset 0 0 0 1px var(--outline); }
-.switch::after { content: ""; position: absolute; left: 11px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); transform: translate(-50%, -50%); }
+.switch { position: relative; flex: none; width: 38px; height: 22px; border-radius: 11px; background: transparent; box-shadow: inset 0 0 0 1px var(--outline); transition: box-shadow 160ms var(--ease); }
+.switch::after { content: ""; position: absolute; left: 11px; top: 11px; width: 12px; height: 12px; border-radius: 50%; background: var(--outline); transform: translate(-50%, -50%); transition: left 220ms var(--ease), width 160ms var(--ease), height 160ms var(--ease), background-color 160ms var(--ease); }
 .switch[aria-checked="true"] { background: transparent; box-shadow: inset 0 0 0 1px var(--pri); }
 .switch[aria-checked="true"]::after { left: 27px; width: 12px; height: 12px; background: var(--pri); }
+.switch:not(:disabled):active::after { width: 15px; height: 15px; }
 .switch:disabled { opacity: 0.38; cursor: default; }
 
 .log { content-visibility: auto; contain-intrinsic-size: auto 56px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -387,7 +389,7 @@ details[open] .chev { transform: rotate(180deg); }
 .rfSelect:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
 
 .launchRow { padding: 6px 0 2px; border-top: 1px solid var(--line); }
-.launchBtn { display: inline-flex; align-items: center; justify-content: center; max-width: 100%; min-height: 30px; padding: 0 12px; border: 1px solid var(--outline); border-radius: 6px; background: transparent; color: var(--text2); font: 500 12px/16px var(--sans); cursor: pointer; }
+.launchBtn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; max-width: 100%; min-height: 30px; padding: 0 12px; border: 1px solid var(--outline); border-radius: 6px; background: transparent; color: var(--text2); font: 500 12px/16px var(--sans); cursor: pointer; transition: transform 160ms var(--easeOut), border-color 160ms var(--ease); }
 .launchBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.launchBtn:active { transform: none; }
+.launchBtn:active { transform: scale(0.97); }
 .launchBtn:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }

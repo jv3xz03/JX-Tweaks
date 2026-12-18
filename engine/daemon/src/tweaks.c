@@ -142,9 +142,11 @@ static int planVm(const char *path, double target, int raise, int probe, Wr *o, 
 
 static int planSwap(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
   MemInfo m;
+  double target = pr->memSwappiness;
   (void)c;
   if (!memInfoRead(&m) || m.swapTotalKb <= 0) { setWhy(why, wn, "no swap or zram configured"); return 0; }
-  return planVm("/proc/sys/vm/swappiness", pr->memSwappiness, 0, probe, o, max, why, wn);
+  if (m.totalKb > 0 && m.totalKb <= 4608LL * 1024 && target > 40) target = 40;
+  return planVm("/proc/sys/vm/swappiness", target, 0, probe, o, max, why, wn);
 }
 
 static int raPath(const char *dev, char *out, size_t n) {

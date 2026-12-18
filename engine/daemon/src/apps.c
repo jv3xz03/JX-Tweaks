@@ -14,7 +14,7 @@ By Jv3xz0
 #include <unistd.h>
 
 enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, maxCloses = 3, namesLen = 240, listLen = 4096, procsLen = 8192 };
-enum { moderateSomePct = 5, highSomePct = 10, criticalFullPct = 10, cachedAdjMin = 200, appUidMin = 10000 };
+enum { moderateSomePct = 5, highSomePct = 10, reliefFullPct = 1, criticalFullPct = 10, cachedAdjMin = 200, appUidMin = 10000 };
 static char closed[maxClosed][pkgLen];
 static int closes[maxClosed], nClosed;
 static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
@@ -82,7 +82,14 @@ int memLevel(void) {
   sscanf(psi, "some avg10=%lf", &some);
   if ((p = strstr(psi, "full avg10="))) full = strtod(p + 11, NULL);
   if (full >= criticalFullPct) return 3;
-  return some >= highSomePct ? 2 : some >= moderateSomePct;
+  if (full >= reliefFullPct || some >= highSomePct) return 2;
+  return some >= moderateSomePct;
+}
+
+int memLowRam(void) {
+  char buf[1024];
+  if (fsRead("/proc/meminfo", buf, sizeof buf) <= 0) return 0;
+  return memField(buf, "MemTotal:") <= 4608;
 }
 
 static int closedSlot(const char *pkg) {
@@ -110,14 +117,33 @@ static void logClosed(char names[][pkgLen], int n, double avail, double total) {
   logSuccess("low memory (%.0f of %.0f MB free): closing %d background apps:%s", avail, total, n, text);
 }
 
-static int memoryTight(double *avail, double *total) {
+static int memoryTight(double *avail, double *total, int atStart) {
   char buf[2048];
-  double need;
+  double comfortable, hard;
+  int lvl;
   if (fsRead("/proc/meminfo", buf, sizeof buf) <= 0) return 0;
   *total = memField(buf, "MemTotal:");
   *avail = memField(buf, "MemAvailable:");
-  need = *total <= 4608 ? *total * 0.5 : *total <= 8192 ? *total * 0.35 : 2048;
-  return *avail > 0 && (*avail < need || memLevel() >= 1);
+  if (*total <= 0 || *avail <= 0) return 0;
+  if (*total <= 4608) {
+    comfortable = *total * 0.25;
+    hard = *total * 0.12;
+    if (comfortable < 768) comfortable = 768;
+    if (hard < 384) hard = 384;
+  } else if (*total <= 8192) {
+    comfortable = *total * 0.35;
+    hard = *total * 0.18;
+  } else {
+    comfortable = 2048;
+    hard = 1024;
+  }
+  if (*avail < hard) return 1;
+  lvl = memLevel();
+  if (lvl >= 2) return 1;
+  if (*avail >= comfortable) return 0;
+  if (lvl >= 1) return 1;
+  if (!fsExists("/proc/pressure/memory")) return atStart;
+  return atStart && *total <= 4608;
 }
 
 static void sweep(const Ctx *c, int atStart) {
@@ -127,15 +153,16 @@ static void sweep(const Ctx *c, int atStart) {
   char *p = buf, pkg[pkgLen];
   double avail = 0, total = 0;
   long pid;
-  int n = 0;
+  int n = 0, cap;
   if (!c->plan.cleanup) return;
-  if (!memoryTight(&avail, &total)) {
+  if (!memoryTight(&avail, &total, atStart)) {
     if (total > 0) logSuccess("memory sufficient (%.0f of %.0f MB free): background apps left alone", avail, total);
     return;
   }
+  cap = total <= 4608 ? (memLevel() >= 2 || avail < total * 0.12 ? 16 : 8) : maxClose;
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
-  while (n < maxClose && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
+  while (n < cap && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
     int slot;
     if (!cachedUser(pid)) continue;
     slot = closedSlot(pkg);
@@ -155,8 +182,12 @@ static void sweep(const Ctx *c, int atStart) {
 void appsClean(const Ctx *c) { sweep(c, 1); }
 
 int appsRelieve(const Ctx *c) {
-  if (!c->plan.cleanup || memLevel() != 2) return 0;
-  logSuccess("high memory pressure in game: closing newly cached background apps");
+  double avail = 0, total = 0;
+  int lvl;
+  if (!c->plan.cleanup) return 0;
+  lvl = memLevel();
+  if (lvl >= 3 || !memoryTight(&avail, &total, 0)) return 0;
+  logSuccess("%s in game: closing newly cached background apps", lvl >= 2 ? "high memory pressure" : "low memory");
   sweep(c, 0);
   return 1;
 }

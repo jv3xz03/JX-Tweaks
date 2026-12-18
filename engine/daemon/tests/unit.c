@@ -253,6 +253,12 @@ static void testPlanners(void) {
   put("/proc/sys/vm/swappiness", "60");
   n = twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 0, "swappiness never raised");
+  put("/proc/meminfo", "MemTotal: 3800000 kB\nMemFree: 300000 kB\nMemAvailable: 900000 kB\nSwapTotal: 4194300 kB\nSwapFree: 1500000 kB\n");
+  put("/proc/sys/vm/swappiness", "100");
+  n = twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "40"), "low ram caps swappiness lower");
+  put("/proc/sys/vm/swappiness", "60");
+  put("/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 1000000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n");
   n = twPlan(&c, gIoSched, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "mq-deadline"), "io scheduler from available list");
   n = twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
@@ -1103,6 +1109,15 @@ static void testMemoryRelief(void) {
   check(testLogCount("com.android.systemui") == 0, "system process with low oom_adj is left alone");
   put("/proc/pressure/memory", "some avg10=40.00 avg60=0 avg300=0 total=1\nfull avg10=20.00 avg60=0 avg300=0 total=1\n");
   check(memLevel() == 3 && !appsRelieve(&c), "critical pressure leaves reclaim to Android");
+  put("/proc/pressure/memory", "some avg10=2.00 avg60=0 avg300=0 total=1\nfull avg10=1.50 avg60=0 avg300=0 total=1\n");
+  check(memLevel() == 2 && appsRelieve(&c), "full memory stall triggers relief at low pressure");
+  appsRelease();
+  put("/proc/meminfo", "MemTotal: 3800000 kB\nMemFree: 200000 kB\nMemAvailable: 1200000 kB\nSwapTotal: 4194300 kB\nSwapFree: 1500000 kB\n");
+  put("/proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  check(memLowRam() && !appsRelieve(&c), "low ram leaves memory alone when enough and no pressure");
+  put("/proc/meminfo", "MemTotal: 3800000 kB\nMemFree: 100000 kB\nMemAvailable: 600000 kB\nSwapTotal: 4194300 kB\nSwapFree: 1500000 kB\n");
+  put("/proc/pressure/memory", "some avg10=7.00 avg60=0 avg300=0 total=0\nfull avg10=0.00 avg60=0 avg300=0 total=0\n");
+  check(memLevel() == 1 && appsRelieve(&c), "low ram relief triggers at moderate pressure");
   appsRelease();
   c.plan.cleanup = 0;
   check(!appsRelieve(&c), "cleanup=0 disables in-game cleanup");
