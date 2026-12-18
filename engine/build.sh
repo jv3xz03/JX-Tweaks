@@ -101,7 +101,7 @@ packageModule() {
   rm -f "$out"
   [ -f "$projectDir/webroot/banner.png" ] || fail "banner not found at webroot/banner.png"
   (cd "$projectDir" && zip -r -X -q "$out" module.prop notifList.txt customize.sh service.sh uninstall.sh LICENSE META-INF webroot \
-    engine/bin engine/jxprofiler engine/profiles) || fail "zip failed"
+    engine/bin engine/jxprofiler engine/profiles engine/jxconflicts.sh) || fail "zip failed"
   (cd "$projectDir" && zip -j -X -q "$out" webroot/banner.png) || fail "banner packaging failed"
   echo "created $out"
 }
