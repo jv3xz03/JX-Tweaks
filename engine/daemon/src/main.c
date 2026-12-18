@@ -438,7 +438,7 @@ static int cmdDaemon(Ctx *c) {
     fprintf(stderr, "jxdaemon already running\n");
     return 3;
   }
-  if (propGet("sys.boot_completed", boot, sizeof boot) || boot[0] != '1') {
+  if (!propGet("sys.boot_completed", boot, sizeof boot) && boot[0] != '1') {
     fprintf(stderr, "boot not completed: refusing to start\n");
     return 4;
   }

@@ -4,6 +4,8 @@
 #
 # 03-19-2000
 
+PATH=$PATH:/system/bin:/system/xbin:/vendor/bin
+export PATH
 modDir=${0%/*}
 engineDir=$modDir/engine
 dataDir=${JX_DATA:-/data/adb/jxtweaks}
@@ -27,7 +29,11 @@ if [ -f "$dataDir/daemon.out" ] && [ "$(wc -c < "$dataDir/daemon.out")" -gt 6553
   : > "$dataDir/daemon.out"
 fi
 sh "$engineDir/jxprofiler/jxprofiler.sh" generate
+if grep -q '^tweak\..*=0' "$dataDir/active.conf" 2> /dev/null; then
+  (sleep 60; sh "$engineDir/jxprofiler/jxprofiler.sh" generate) > /dev/null 2>&1 &
+fi
 crashes=0
+bootWaits=0
 windowStart=$(date +%s)
 while true; do
   "$engineDir/jxdaemon" --data "$dataDir" run >> "$dataDir/daemon.out" 2>&1 &
@@ -42,6 +48,12 @@ while true; do
   wait "$pid"
   code=$?
   [ "$code" -eq 3 ] || describe "[❌ Tweaks inactive!]"
+  if [ "$code" -eq 4 ] && [ "$bootWaits" -lt 60 ]; then
+    [ "$bootWaits" -eq 0 ] && printf '%s\tE\tJXDaemon waiting for boot to finish, retrying\n' "$(date +%s)" >> "$dataDir/jx.log"
+    bootWaits=$((bootWaits + 1))
+    sleep 5
+    continue
+  fi
   if [ "$code" -eq 0 ] || [ "$code" -eq 3 ]; then
     break
   fi

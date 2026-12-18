@@ -4,6 +4,8 @@
 #
 # 03-19-2000
 
+PATH=$PATH:/system/bin:/system/xbin:/vendor/bin
+export PATH
 case $0 in
   */*) scriptDir=${0%/*} ;;
   *) scriptDir=. ;;

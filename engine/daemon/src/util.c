@@ -19,6 +19,9 @@ By Jv3xz0
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __ANDROID__
+#include <sys/system_properties.h>
+#endif
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -398,6 +401,17 @@ void jBool(Json *j, const char *key, int v) {
   jPut(j, v ? "true" : "false");
 }
 
+static void execResolved(char *const argv[]) {
+  static const char *const dirs[] = { "/system/bin/", "/system/xbin/", "/vendor/bin/" };
+  if (!strchr(argv[0], '/'))
+    for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) {
+      char p[160];
+      snprintf(p, sizeof p, "%s%s", dirs[i], argv[0]);
+      if (!access(p, X_OK)) execv(p, argv);
+    }
+  execvp(argv[0], argv);
+}
+
 int shRun(char *const argv[], int timeoutMs, char *out, size_t n) {
   int pf[2], st = 0, timedOut = 0;
   size_t got = 0;
@@ -411,7 +425,7 @@ int shRun(char *const argv[], int timeoutMs, char *out, size_t n) {
     dup2(dn, 0);
     dup2(pf[1], 1);
     dup2(dn, 2);
-    execvp(argv[0], argv);
+    execResolved(argv);
     _exit(127);
   }
   close(pf[1]);
@@ -451,6 +465,15 @@ int propGet(const char *key, char *out, size_t n) {
     snprintf(p, sizeof p, "/props/%s", key);
     return fsRead(p, out, n) > 0 ? 0 : -1;
   }
+#ifdef __ANDROID__
+  {
+    char v[PROP_VALUE_MAX];
+    if (__system_property_get(key, v) > 0) {
+      snprintf(out, n, "%s", v);
+      return 0;
+    }
+  }
+#endif
   {
     char *av[] = { "getprop", (char *)key, NULL };
     if (shRun(av, 2000, out, n) != 0) { out[0] = 0; return -1; }

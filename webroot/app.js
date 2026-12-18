@@ -64,7 +64,7 @@ By Jv3xz0
     check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.9"/>',
     error: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2h.01"/>',
     arrow: '<path d="M9 5.5l7 6.5-7 6.5"/>',
-    launch: '<circle cx="12" cy="12" r="8.5"/><path d="M10 8.5l6 3.5-6 3.5z"/>',
+    launch: '<rect x="3.5" y="3.5" width="17" height="17" rx="5.5"/><path d="M9.5 14.5l5-5M10.5 9.5h4v4"/>',
   };
   const icon = (name) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
   const chevron = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>';
@@ -379,7 +379,7 @@ By Jv3xz0
     const cur = Object.assign({ tweaks: false, dnd: false, profile: 'balanced', thermal: false, downscale: 0, refresh: 0 }, c);
     const noThermal = thermalOk === false && !cur.thermal;
     const hint = noThermal ? 'Not supported on this device' : 'Cutoff restores stock at 47 °C battery';
-    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="line"><span>Launch<em>Open ' + esc(a.label) + '</em></span><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '</button></div><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
+    const panel = open ? '<div class="panel"><div class="panelWrap"><div class="panelBody"><div class="launchRow"><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '</button></div><div class="line"><span>Apply Tweaks</span>' + switchBtn('tweaks', cur.tweaks, 'Apply Tweaks') + '</div>' +
       '<div class="line"><span>Turn on DND</span>' + switchBtn('dnd', cur.dnd, 'Turn on DND') + '</div>' +
       '<div class="line"><span>Disable Thermal Throttling<em>' + hint + '</em></span>' + switchBtn('thermal', cur.thermal, 'Disable Thermal Throttling', noThermal) + '</div>' +
       downscaleLines(a.pkg, cur, ds) +
