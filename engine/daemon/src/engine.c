@@ -173,11 +173,13 @@ static int restoreValue(const Entry *en) {
       return -1;
     }
   }
-  if (engReadVal(en->path, cur, sizeof cur) < 0 || !valEq(cur, en->orig)) {
-    logError("restore verify failed %s: expected %s", en->path, en->orig);
-    return -1;
+  /* vendor nodes may update their readback asynchronously */
+  for (int i = 0; i < 10; i++) {
+    if (engReadVal(en->path, cur, sizeof cur) >= 0 && valEq(cur, en->orig)) return 1;
+    if (i < 9) usleep(50000);
   }
-  return 1;
+  logError("restore verify failed %s: expected %s", en->path, en->orig);
+  return -1;
 }
 
 static int restoreEntry(const Entry *en) {

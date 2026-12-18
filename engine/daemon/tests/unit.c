@@ -1040,7 +1040,9 @@ static void testSessionBalancedDirect(void) {
   check(runUntil(phSteady, 200) && c.ses.ver == vsApplied, "balanced applies at game start");
   double low = rdNum("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq");
   check(low >= 1800000 && low < 3000000, "balanced floors the cpu near 60 percent, not at the top");
+  check(rdNum("/proc/sys/vm/swappiness") == 80, "balanced lowers swappiness from the profile");
   leaveGame();
+  check(rdNum("/proc/sys/vm/swappiness") == 100, "swappiness restored on exit");
   check(!gamesSet(&c.games, "com.example.old", 1, 0, "max", 0), "old max profile is accepted");
   check(!strcmp(gamesFind(&c.games, "com.example.old")->profile, "performance"), "old max profile loads as performance");
 }
@@ -1079,9 +1081,14 @@ static void testMemoryRelief(void) {
   simSetup(4, 0, 0);
   c.plan.cleanup = 1;
   snprintf(c.ses.pkg, sizeof c.ses.pkg, "com.example.game");
-  put("/dev/cpuset/background/cgroup.procs", "5000\n5001\n");
+  put("/dev/cpuset/background/cgroup.procs", "5000\n5001\n5002\n");
   put("/proc/5000/cmdline", "com.example.game:service");
   put("/proc/5001/cmdline", "com.example.other");
+  put("/proc/5001/oom_score_adj", "900\n");
+  put("/proc/5001/status", "Name:\tcom.example.other\nUid:\t10123\t10123\t10123\t10123\n");
+  put("/proc/5002/cmdline", "com.android.systemui");
+  put("/proc/5002/oom_score_adj", "-800\n");
+  put("/proc/5002/status", "Name:\tcom.android.systemui\nUid:\t10064\t10064\t10064\t10064\n");
   check(!appsRelieve(&c), "no in-game cleanup without memory pressure");
   put("/proc/pressure/memory", "some avg10=15.00 avg60=0.00 avg300=0.00 total=500\n");
   check(appsRelieve(&c), "memory pressure triggers in-game cleanup");
@@ -1093,6 +1100,7 @@ static void testMemoryRelief(void) {
   appsRelieve(&c);
   check(testLogCount("closing 1 background apps") == closes + 2, "one app is closed three times at most");
   testLogHas("com.example.other");
+  check(testLogCount("com.android.systemui") == 0, "system process with low oom_adj is left alone");
   put("/proc/pressure/memory", "some avg10=40.00 avg60=0 avg300=0 total=1\nfull avg10=20.00 avg60=0 avg300=0 total=1\n");
   check(memLevel() == 3 && !appsRelieve(&c), "critical pressure leaves reclaim to Android");
   appsRelease();

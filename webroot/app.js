@@ -64,7 +64,6 @@ By Jv3xz0
     check: '<circle cx="12" cy="12" r="8.5"/><path d="M8.5 12.2l2.4 2.4 4.6-4.9"/>',
     error: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2h.01"/>',
     arrow: '<path d="M9 5.5l7 6.5-7 6.5"/>',
-    launch: '<rect x="3.5" y="3.5" width="17" height="17" rx="5.5"/><path d="M9.5 14.5l5-5M10.5 9.5h4v4"/>',
   };
   const icon = (name) => '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
   const chevron = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5l6 6 6-6"/></svg>';
@@ -384,9 +383,9 @@ By Jv3xz0
       '<div class="line"><span>Disable Thermal Throttling<em>' + hint + '</em></span>' + switchBtn('thermal', cur.thermal, 'Disable Thermal Throttling', noThermal) + '</div>' +
       downscaleLines(a.pkg, cur, ds) +
       refreshLine(a.pkg, cur, rf) +
-      '<div class="line stack"><span>Profile</span><div class="choice" role="radiogroup" aria-label="Profile">' + profiles.map((p) => '<button type="button" class="rip" role="radio" data-act="profile" data-profile="' + p + '" aria-checked="' +
+      '<div class="line stack"><span>Profile</span><div class="choice" role="radiogroup" aria-label="Profile">' + profiles.map((p) => '<button type="button" role="radio" data-act="profile" data-profile="' + p + '" aria-checked="' +
         (cur.profile === p ? 'true' : 'false') + '"><i></i><span><b>' + cap(p) + '</b><em>' + profileNotes[p] + '</em></span></button>').join('') + '</div></div>' +
-      '<div class="launchRow"><button type="button" class="launchBtn rip" data-act="launch" aria-label="Launch ' + esc(a.label) + '">' + icon('launch') + '<span>Launch ' + esc(a.label) + '</span></button></div></div></div></div>' : '';
+      '<div class="launchRow"><button type="button" class="launchBtn" data-act="launch" aria-label="Launch ' + esc(a.label) + '"><span>Launch ' + esc(a.label) + '</span></button></div></div></div></div>' : '';
     return '<div class="app spotlight' + (open ? ' open' : '') + '" data-pkg="' + esc(a.pkg) + '"><button type="button" class="appHead rip" data-act="open" aria-expanded="' + (open ? 'true' : 'false') +
       '"><span class="avatar" data-l="' + letter + '">' + img + '</span><span class="appText"><span class="appName">' + esc(a.label) + '</span>' +
       (a.label !== a.pkg ? '<span class="appPkg">' + esc(a.pkg) + '</span>' : '') + meta + '</span><span class="appTags">' + tags + '</span>' + chevron + '</button>' + panel + '</div>';
@@ -517,7 +516,7 @@ By Jv3xz0
     '<div class="analysisSkeletonCard"><i class="skeletonBlock"></i><i class="skeletonBlock"></i></div>'.repeat(6) + '</div>';
 
   let loads = 0;
-  let activeAppAnimation = null;
+
   function progress(on) {
     loads = Math.max(0, loads + (on ? 1 : -1));
     $('progress').classList.toggle('on', loads > 0);
@@ -818,18 +817,10 @@ By Jv3xz0
   }
 
   function toggleApp(row, pkg) {
-    if (activeAppAnimation) { activeAppAnimation.cancel(); activeAppAnimation = null; }
     const opening = state.openPkg !== pkg;
-    const panel = !opening ? row.querySelector('.panel') : null;
-    const apply = () => {
-      state.openPkg = opening ? pkg : null;
-      drawApps();
-      if (opening && !reduceMotion) requestAnimationFrame(() => { const r = document.querySelector('.app.open'); if (r) r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
-    };
-    if (!panel || reduceMotion || !panel.animate) { apply(); return; }
-    state.openPkg = null;
-    activeAppAnimation = panel.animate([{ height: panel.offsetHeight + 'px', opacity: 1 }, { height: '0px', opacity: 0 }], { duration: 220, easing: emphasized });
-    activeAppAnimation.onfinish = () => { activeAppAnimation = null; apply(); };
+    state.openPkg = opening ? pkg : null;
+    drawApps();
+    if (opening) requestAnimationFrame(() => { const r = document.querySelector('.app.open'); if (r) r.scrollIntoView({ block: 'nearest' }); });
   }
 
   function ripples() {

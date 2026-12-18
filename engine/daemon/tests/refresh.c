@@ -192,7 +192,10 @@ static void testFailures(void) {
   setenv("RF_IGNORE", "1", 1);
   ticks(2, pk, 1);
   T += 3000; tick(pk, 1);
-  check(logHas("stored but the display runs at 60 Hz") && !logHas("display confirmed"), "OEM that ignores the settings is reported, not claimed as working");
+  check(!logHas("display runs at 60 Hz"), "mismatch confirmation waits for retries");
+  for (int i = 0; i < 7; i++) { T += 2000; tick(pk, 1); }
+  check(logHas("stored but the display runs at 60 Hz") && !logHas("display confirmed") &&
+            !strstr(slurp(logFile), "E\trefresh"), "OEM that ignores the settings is reported without an error, not claimed as working");
   fresh("multi"); rfInit(&c); enable(pk, 90);
   ticks(2, pk, 1);
   sh("printf 144.0 > '%s/s/peak_refresh_rate'", rfDir);

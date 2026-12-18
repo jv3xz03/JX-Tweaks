@@ -14,7 +14,7 @@ By Jv3xz0
 #include <unistd.h>
 
 enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, maxCloses = 3, namesLen = 240, listLen = 4096, procsLen = 8192 };
-enum { moderateSomePct = 5, highSomePct = 10, criticalFullPct = 10 };
+enum { moderateSomePct = 5, highSomePct = 10, criticalFullPct = 10, cachedAdjMin = 200, appUidMin = 10000 };
 static char closed[maxClosed][pkgLen];
 static int closes[maxClosed], nClosed;
 static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
@@ -54,6 +54,19 @@ static long nextApp(char **p, char *pkg, size_t n, int useSkip) {
     return pid;
   }
   return 0;
+}
+
+static int cachedUser(long pid) {
+  char path[48], buf[4096], *p;
+  snprintf(path, sizeof path, "/proc/%ld/oom_score_adj", pid);
+  if (fsRead(path, buf, sizeof buf) <= 0 || strtol(buf, NULL, 10) < cachedAdjMin) return 0;
+  snprintf(path, sizeof path, "/proc/%ld/status", pid);
+  if (fsRead(path, buf, sizeof buf) <= 0) return 0;
+  p = strstr(buf, "\nUid:");
+  if (!p && !hasPrefix(buf, "Uid:")) return 0;
+  p = p ? p + 5 : buf + 4;
+  while (*p == ' ' || *p == '\t') p++;
+  return strtol(p, NULL, 10) >= appUidMin;
 }
 
 static double memField(const char *text, const char *key) {
@@ -113,6 +126,7 @@ static void sweep(const Ctx *c, int atStart) {
   char *stop[] = { "am", "force-stop", "com.android.vending", NULL };
   char *p = buf, pkg[pkgLen];
   double avail = 0, total = 0;
+  long pid;
   int n = 0;
   if (!c->plan.cleanup) return;
   if (!memoryTight(&avail, &total)) {
@@ -121,8 +135,10 @@ static void sweep(const Ctx *c, int atStart) {
   }
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
-  while (n < maxClose && nextApp(&p, pkg, sizeof pkg, 0)) {
-    int slot = closedSlot(pkg);
+  while (n < maxClose && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
+    int slot;
+    if (!cachedUser(pid)) continue;
+    slot = closedSlot(pkg);
     int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || (slot >= 0 && closes[slot] >= maxCloses);
     for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], pkg);
     if (seen) continue;

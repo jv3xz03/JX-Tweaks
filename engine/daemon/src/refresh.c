@@ -12,7 +12,7 @@ By Jv3xz0
 #include <string.h>
 #include <unistd.h>
 
-enum { maxRates = 16, dumpLen = 196608, probeRetryMs = 60000, restoreRetryMs = 30000, restoreTries = 5, exitMisses = 8, confirmDelayMs = 2500 };
+enum { maxRates = 16, dumpLen = 196608, probeRetryMs = 60000, restoreRetryMs = 30000, restoreTries = 5, exitMisses = 8, confirmDelayMs = 2500, confirmRetryMs = 2000, confirmTries = 5 };
 
 typedef enum { rfIdle, rfActive, rfFailed, rfPending } RfState;
 typedef enum { effUnknown, effPending, effConfirmed, effMismatch } Eff;
@@ -453,8 +453,9 @@ static void confirm(int64_t now) {
   hz = activeHz();
   if (hz < 0) { S.eff = effUnknown; logSuccess("refresh %s: %d Hz stored, active rate not readable on this device", S.pkg, S.hz); return; }
   if (abs(hz - S.hz) <= 1) { S.eff = effConfirmed; logSuccess("refresh %s: display confirmed at %d Hz", S.pkg, hz); return; }
+  if (S.retries++ < confirmTries) { S.checkAt = now + confirmRetryMs; return; }
   S.eff = effMismatch;
-  logError("refresh %s: %d Hz stored but the display runs at %d Hz, this device may use its own refresh rate control", S.pkg, S.hz, hz);
+  logSuccess("refresh %s: %d Hz stored but the display runs at %d Hz (device controls its own refresh rate)", S.pkg, S.hz, hz);
 }
 
 static void startApply(const Game *g, const FgApp *w, int64_t now) {
@@ -468,6 +469,7 @@ static void startApply(const Game *g, const FgApp *w, int64_t now) {
   if (!applyHz(w->pkg, g->refresh, 0, why, sizeof why)) { fail(w->pkg, g->refresh, why); return; }
   S.st = rfActive;
   S.missed = 0;
+  S.retries = 0;
   S.eff = effPending;
   S.checkAt = now + confirmDelayMs;
   logSuccess("refresh %s: locked to %d Hz (settings verified)", w->pkg, g->refresh);
@@ -531,6 +533,7 @@ void rfSync(Ctx *c, int64_t now) {
       return;
     }
     logSuccess("refresh %s: lock changed to %d Hz (settings verified)", old, want);
+    S.retries = 0;
     S.eff = effPending;
     S.checkAt = now + confirmDelayMs;
   }
