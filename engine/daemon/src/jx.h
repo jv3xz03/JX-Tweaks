@@ -354,7 +354,9 @@ typedef struct {
 void appsClean(const Ctx *c);
 void appsKeep(const Ctx *c);
 int appsRelieve(const Ctx *c);
+int appsRelieveIo(const Ctx *c);
 int memLevel(void);
+int ioPressure(void);
 int memLowRam(void);
 void appsBoost(const Ctx *c, int pid);
 void appsUnboost(void);

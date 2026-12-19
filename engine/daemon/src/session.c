@@ -14,7 +14,7 @@ By Jv3xz0
 
 static const int backoffOrder[] = { gTopUclamp, gCpuRate, gMemReclaim, gMemSwap, gIoReadAhead, gIoSched };
 
-enum { cutoffC = 47, checkMs = 2000, cooldownMs = 60000, retryMs = 30000, reliefMs = 90000, lowReliefMs = 30000, exitMisses = 8, idleHotPct = 40 };
+enum { cutoffC = 47, checkMs = 2000, cooldownMs = 60000, retryMs = 30000, reliefMs = 90000, lowReliefMs = 30000, pressureReliefMs = 15000, exitMisses = 8, idleHotPct = 40 };
 
 static const int pinGroups[] = { gSoc, gGpuFloor, gCpuFloor };
 
@@ -525,7 +525,14 @@ static void step(Ctx *c, int64_t now) {
     }
     if (!s->miss) {
       if (engGroupActive(&c->eng, gSoc)) appsKeep(c);
-      if (now - s->cleanAt >= (memLowRam() ? lowReliefMs : reliefMs) && appsRelieve(c)) s->cleanAt = now;
+      {
+        int mp = memLevel(), iop = ioPressure();
+        int wait = (mp >= 2 || iop >= 2) ? pressureReliefMs : (memLowRam() ? lowReliefMs : reliefMs);
+        if (now - s->cleanAt >= wait) {
+          if (mp >= 1 && appsRelieve(c)) s->cleanAt = now;
+          else if (iop >= 2 && appsRelieveIo(c)) s->cleanAt = now;
+        }
+      }
     }
   }
   if (s->miss) {

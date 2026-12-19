@@ -1298,6 +1298,53 @@ static void testMemoryRelief(void) {
   check(!appsRelieve(&c), "cleanup=0 disables in-game cleanup");
 }
 
+static void testPressureManager(void) {
+  simSetup(4, 0, 0);
+  c.plan.cleanup = 1;
+  snprintf(c.ses.pkg, sizeof c.ses.pkg, "com.example.game");
+  put("/dev/cpuset/background/cgroup.procs", "5100\n5101\n5102\n");
+  put("/proc/5100/cmdline", "com.example.game:service");
+  put("/proc/5101/cmdline", "com.example.cached");
+  put("/proc/5101/oom_score_adj", "900\n");
+  put("/proc/5101/status", "Name:\tcom.example.cached\nUid:\t10123\t10123\t10123\t10123\n");
+  put("/proc/5102/cmdline", "com.android.systemui");
+  put("/proc/5102/oom_score_adj", "-800\n");
+  put("/proc/5102/status", "Name:\tcom.android.systemui\nUid:\t10064\t10064\t10064\t10064\n");
+  put("/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 2500000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n");
+  put("/proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  put("/proc/pressure/io", "some avg10=12.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  check(ioPressure() == 2 && memLevel() == 0 && !appsRelieve(&c), "high io pressure alone does not trigger memory sweep");
+  check(appsRelieveIo(&c), "high io pressure closes cached background apps");
+  testLogHas("high I/O pressure");
+  testLogHas("com.example.cached");
+  check(testLogCount("com.android.systemui") == 0, "systemui is never closed under io pressure");
+  put("/proc/pressure/io", "some avg10=6.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  check(ioPressure() == 1 && !appsRelieveIo(&c), "moderate io pressure waits");
+  put("/proc/pressure/memory", "some avg10=40.00 avg60=0.00 avg300=0.00 total=1\nfull avg10=20.00 avg60=0.00 avg300=0.00 total=1\n");
+  check(!appsRelieveIo(&c), "critical pressure leaves io relief to android");
+  appsRelease();
+  put("/proc/pressure/io", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  put("/proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  put("/proc/meminfo", "MemTotal: 3800000 kB\nMemFree: 150000 kB\nMemAvailable: 900000 kB\nSwapTotal: 4194300 kB\nSwapFree: 200000 kB\n");
+  check(appsRelieve(&c), "near-full swap triggers low-memory cleanup without psi");
+  testLogHas("low memory");
+  appsRelease();
+  simSetup(4, 0, 0);
+  c.plan.cleanup = 1;
+  gamesSet(&c.games, "com.example.game", 1, 0, "performance", 0);
+  put("/dev/cpuset/background/cgroup.procs", "5200\n");
+  put("/proc/5200/cmdline", "com.example.cached2");
+  put("/proc/5200/oom_score_adj", "900\n");
+  put("/proc/5200/status", "Name:\tcom.example.cached2\nUid:\t10123\t10123\t10123\t10123\n");
+  put("/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 2500000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n");
+  put("/proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  put("/proc/pressure/io", "some avg10=15.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
+  check(runUntil(phSteady, 200), "reaches steady for pressure manager");
+  for (int i = 0; i < 16; i++) simStep();
+  testLogHas("high I/O pressure");
+  leaveGame();
+}
+
 static int64_t feedBase;
 
 static int feed(const char *pkg, FrameAcc *a) {
@@ -1608,6 +1655,7 @@ int main(void) {
   testBatteryProtectRestore();
   testBackgroundAndTimeline();
   testMemoryRelief();
+  testPressureManager();
   testTimelineSkipsUnseenFrames();
   testSessionThrottleToggle();
   testCompat();

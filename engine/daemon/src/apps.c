@@ -86,6 +86,17 @@ int memLevel(void) {
   return some >= moderateSomePct;
 }
 
+int ioPressure(void) {
+  char psi[256] = "";
+  const char *p;
+  double some = 0, full = 0;
+  if (fsRead("/proc/pressure/io", psi, sizeof psi) <= 0) return 0;
+  sscanf(psi, "some avg10=%lf", &some);
+  if ((p = strstr(psi, "full avg10="))) full = strtod(p + 11, NULL);
+  if (full >= reliefFullPct || some >= highSomePct) return 2;
+  return some >= moderateSomePct;
+}
+
 int memLowRam(void) {
   char buf[1024];
   if (fsRead("/proc/meminfo", buf, sizeof buf) <= 0) return 0;
@@ -109,12 +120,12 @@ static void countClose(const char *pkg) {
   closes[i]++;
 }
 
-static void logClosed(char names[][pkgLen], int n, double avail, double total) {
+static void logClosed(char names[][pkgLen], int n, double avail, double total, const char *reason) {
   char text[namesLen] = "";
   size_t len = 0;
   for (int i = 0; i < n && len < sizeof text; i++)
     len += (size_t)snprintf(text + len, sizeof text - len, " %s", names[i]);
-  logSuccess("low memory (%.0f of %.0f MB free): closing %d background apps:%s", avail, total, n, text);
+  logSuccess("%s (%.0f of %.0f MB free): closing %d background apps:%s", reason, avail, total, n, text);
 }
 
 static int memoryTight(double *avail, double *total, int atStart) {
@@ -125,6 +136,10 @@ static int memoryTight(double *avail, double *total, int atStart) {
   *total = memField(buf, "MemTotal:");
   *avail = memField(buf, "MemAvailable:");
   if (*total <= 0 || *avail <= 0) return 0;
+  {
+    double swapTotal = memField(buf, "SwapTotal:"), swapFree = memField(buf, "SwapFree:");
+    if (swapTotal > 0 && swapFree < swapTotal * 0.15 && *avail < *total * 0.30) return 1;
+  }
   if (*total <= 4608) {
     comfortable = *total * 0.25;
     hard = *total * 0.12;
@@ -146,7 +161,7 @@ static int memoryTight(double *avail, double *total, int atStart) {
   return atStart && *total <= 4608;
 }
 
-static void sweep(const Ctx *c, int atStart) {
+static void sweep(const Ctx *c, int atStart, int force) {
   static char list[listLen], buf[procsLen], names[maxClose][pkgLen];
   char *av[maxClose + 5] = { "sh", "-c", "for p; do cmd activity kill \"$p\"; done > /dev/null 2>&1 &", "sh" };
   char *stop[] = { "am", "force-stop", "com.android.vending", NULL };
@@ -155,11 +170,18 @@ static void sweep(const Ctx *c, int atStart) {
   long pid;
   int n = 0, cap;
   if (!c->plan.cleanup) return;
-  if (!memoryTight(&avail, &total, atStart)) {
+  if (!force && !memoryTight(&avail, &total, atStart)) {
     if (total > 0) logSuccess("memory sufficient (%.0f of %.0f MB free): background apps left alone", avail, total);
     return;
   }
-  cap = total <= 4608 ? (memLevel() >= 2 || avail < total * 0.12 ? 16 : 8) : maxClose;
+  if (force) {
+    MemInfo mi;
+    if (memInfoRead(&mi)) {
+      avail = (double)mi.availKb / 1024.0;
+      total = (double)mi.totalKb / 1024.0;
+    }
+  }
+  cap = force ? 8 : (total <= 4608 ? (memLevel() >= 2 || avail < total * 0.12 ? 16 : 8) : maxClose);
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
   while (n < cap && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
@@ -174,12 +196,12 @@ static void sweep(const Ctx *c, int atStart) {
     n++;
   }
   av[4 + n] = NULL;
-  if (n && !shRun(av, 3000, NULL, 0)) logClosed(names, n, avail, total);
+  if (n && !shRun(av, 3000, NULL, 0)) logClosed(names, n, avail, total, force ? "high I/O pressure" : "low memory");
   for (int i = 0; i < n; i++) countClose(names[i]);
   if (atStart && !listed(list, "com.android.vending") && !shRun(stop, 3000, NULL, 0)) logSuccess("Play Store stopped for this game");
 }
 
-void appsClean(const Ctx *c) { sweep(c, 1); }
+void appsClean(const Ctx *c) { sweep(c, 1, 0); }
 
 int appsRelieve(const Ctx *c) {
   double avail = 0, total = 0;
@@ -188,7 +210,13 @@ int appsRelieve(const Ctx *c) {
   lvl = memLevel();
   if (lvl >= 3 || !memoryTight(&avail, &total, 0)) return 0;
   logSuccess("%s in game: closing newly cached background apps", lvl >= 2 ? "high memory pressure" : "low memory");
-  sweep(c, 0);
+  sweep(c, 0, 0);
+  return 1;
+}
+
+int appsRelieveIo(const Ctx *c) {
+  if (!c->plan.cleanup || ioPressure() < 2 || memLevel() >= 3) return 0;
+  sweep(c, 0, 1);
   return 1;
 }
 
