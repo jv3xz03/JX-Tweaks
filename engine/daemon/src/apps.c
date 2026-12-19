@@ -140,6 +140,7 @@ static void logClosed(char names[][pkgLen], int n, double avail, double total, c
 }
 
 static int memoryTight(double *avail, double *total, int atStart) {
+  (void)atStart;
   char buf[2048];
   double hard;
   int lvl;
