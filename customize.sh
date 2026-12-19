@@ -56,7 +56,10 @@ modulesDir=${JX_MODULES:-/data/adb/modules}
 if [ "$BOOTMODE" = "true" ] || [ -n "$JX_MODULES" ]; then
   . "$MODPATH/engine/jxconflicts.sh"
   conflictFile="$dataDir/conflicts.tmp"
+  ui_print "- Conflict check: detecting conflicting modules..."
+  conflictStart=$(date +%s)
   jxFindConflicts "$modulesDir" "$conflictFile"
+  ui_print "- Conflict check: checked $jxScanned installed module(s) in $(($(date +%s) - conflictStart))s"
   if [ -s "$conflictFile" ]; then
     conflictIds=$(cut -d'|' -f1 "$conflictFile" | tr '\n' ' ')
     ui_print "- Conflict check: found modules that may fight with JX Tweaks"

@@ -14,6 +14,7 @@ ioPattern='read_ahead_kb|queue/scheduler'
 thermalPattern='thermalservice|thermal-engine|thermald|/sys/class/thermal|mtk_thermal|thermal_'
 dndPattern='zen_mode|set_dnd'
 persistPattern='(^|[^a-zA-Z_])while[[:space:]]+(true|:|\[|read|\(\()|(^|[[:space:]])until[[:space:]]|sleep[[:space:]]+[0-9]|inotifyd|nohup|setsid|&[[:space:]]*$'
+jxElfMagic=$(printf '\177ELF')
 
 jxAddCat() {
   case " $jxCats " in
@@ -30,6 +31,20 @@ jxCatsOf() {
   grep -aEq "$ioPattern" "$1" 2> /dev/null && jxAddCat io
   grep -aEq "$thermalPattern" "$1" 2> /dev/null && jxAddCat thermal
   grep -aEq "$dndPattern" "$1" 2> /dev/null && jxAddCat dnd
+}
+
+jxListHas() {
+  [ -n "$(xargs grep -aEl "$1" < "$2" 2> /dev/null)" ]
+}
+
+jxCatsOfList() {
+  jxCats=
+  jxListHas "$cpuPattern" "$1" && jxAddCat cpu
+  jxListHas "$gpuPattern" "$1" && jxAddCat gpu
+  jxListHas "$memPattern" "$1" && jxAddCat mem
+  jxListHas "$ioPattern" "$1" && jxAddCat io
+  jxListHas "$thermalPattern" "$1" && jxAddCat thermal
+  jxListHas "$dndPattern" "$1" && jxAddCat dnd
 }
 
 jxMergeCats() {
@@ -54,7 +69,7 @@ jxCatText() {
 }
 
 jxIsElf() {
-  [ "$(head -c 4 "$1" 2> /dev/null | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]
+  [ "$(head -c 4 "$1" 2> /dev/null)" = "$jxElfMagic" ]
 }
 
 # jxScanModule moduleDir workFile. Prints the categories when the module conflicts.
@@ -62,25 +77,20 @@ jxScanModule() {
   dir=$1
   work=$2
   found=
-  allCats=
   persistent=0
-  find "$dir" -maxdepth 3 -type f -name '*.sh' -size -512k 2> /dev/null | head -n 40 > "$work.sh"
-  while read -r f; do
-    if grep -aEq "$persistPattern" "$f" 2> /dev/null; then
+  find "$dir" -maxdepth 3 -type f -name '*.sh' -size -512k 2> /dev/null | head -n 40 > "$work.files"
+  if [ -s "$work.files" ]; then
+    xargs grep -aEl "$persistPattern" < "$work.files" > "$work.persist" 2> /dev/null
+    if [ -s "$work.persist" ]; then
       persistent=1
-      jxCatsOf "$f"
-      if [ -n "$jxCats" ]; then
-        jxCats2=$jxCats
-        jxCats=$found
-        jxMergeCats "$jxCats2"
-        found=$jxCats
-      fi
+      jxCatsOfList "$work.persist"
+      found=$jxCats
     fi
-  done < "$work.sh"
+  fi
   if [ "$persistent" = 1 ]; then
     find "$dir" -maxdepth 4 -type f -size +20k -size -12288k ! -name '*.sh' ! -name '*.png' ! -name '*.jpg' ! -name '*.webp' ! -name '*.zip' 2> /dev/null | head -n 30 > "$work.bin"
     checked=0
-    while read -r f; do
+    while IFS= read -r f; do
       [ "$checked" -ge 6 ] && break
       jxIsElf "$f" || continue
       checked=$((checked + 1))
@@ -95,14 +105,16 @@ jxScanModule() {
       fi
     done < "$work.bin"
   fi
-  rm -f "$work.sh" "$work.bin"
+  rm -f "$work.files" "$work.persist" "$work.bin"
   printf '%s' "$found"
 }
 
 # jxFindConflicts modulesDir outFile. Writes one line per conflicting module: id|name|categories
+# Sets jxScanned to the number of installed modules checked.
 jxFindConflicts() {
   modules=$1
   outFile=$2
+  jxScanned=0
   : > "$outFile"
   [ -d "$modules" ] || return 0
   for dir in "$modules"/*/; do
@@ -111,6 +123,7 @@ jxFindConflicts() {
     id=${dir##*/}
     [ "$id" = jxtweaks ] && continue
     [ -e "$dir/disable" ] || [ -e "$dir/remove" ] && continue
+    jxScanned=$((jxScanned + 1))
     cats=$(jxScanModule "$dir" "$outFile.work")
     [ -n "$cats" ] || continue
     name=$(sed -n 's/^name=//p' "$dir/module.prop" 2> /dev/null | head -n 1 | tr -d '\r')

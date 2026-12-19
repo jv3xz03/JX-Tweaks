@@ -1066,14 +1066,36 @@ static void testBatteryProtectRestore(void) {
 
 static void testBackgroundAndTimeline(void) {
   static Wr w[maxWrites];
-  int n, hit = 0;
+  int n, hit = 0, sbHit = 0, mtkHit = 0, schedHit = 0;
   char *text;
+  SocVendor oldSoc;
   simSetup(4, 0, 0);
+  oldSoc = c.dev.soc;
+  c.dev.soc = socMediatek;
   put("/dev/cpuset/background/cpus", "0-3\n");
+  put("/dev/cpuset/system-background/cpus", "0-3\n");
+  put("/proc/cpufreq/cpufreq_power_mode", "0\n");
+  put("/proc/cpufreq/cpufreq_cci_mode", "0\n");
+  put("/sys/devices/system/cpu/eas/enable", "1\n");
+  put("/proc/sys/kernel/sched_min_granularity_ns", "3000000\n");
+  put("/proc/sys/kernel/sched_migration_cost_ns", "500000\n");
+  put("/sys/module/cpufreq_bouncing/parameters/enable", "1\n");
   n = socPlan(&c, 2, w, maxWrites);
-  for (int i = 0; i < n; i++)
+  for (int i = 0; i < n; i++) {
     if (!strcmp(w[i].path, "/dev/cpuset/background/cpus")) hit = !strcmp(w[i].val, "0-1");
+    if (!strcmp(w[i].path, "/dev/cpuset/system-background/cpus")) sbHit = 1;
+    if (strstr(w[i].path, "cpufreq_power_mode") || strstr(w[i].path, "cpufreq_cci_mode") ||
+        strstr(w[i].path, "eas/enable"))
+      mtkHit = 1;
+    if (strstr(w[i].path, "sched_min_granularity_ns") || strstr(w[i].path, "sched_migration_cost_ns") ||
+        strstr(w[i].path, "cpufreq_bouncing"))
+      schedHit = 1;
+  }
   check(hit, "background apps are limited to two little cores");
+  check(!sbHit, "system-background cpuset is left stock for SystemUI");
+  check(!mtkHit, "mediatek vendor modes and EAS are left stock");
+  check(!schedHit, "scheduler placement defaults and vendor flags are left stock");
+  c.dev.soc = oldSoc;
   timelineStart("com.example.game", 1000);
   timelineTick("com.example.game", 50, 3000);
   text = timelineText();

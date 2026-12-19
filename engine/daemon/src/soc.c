@@ -146,9 +146,6 @@ static void ddrForce(List *l) {
 
 static void mediatek(const Ctx *c, List *l, int level) {
   static const char *const dram[] = { "mtk-dvfsrc-devfreq", NULL };
-  put(l, "/proc/cpufreq/cpufreq_cci_mode", "1", "0");
-  put(l, "/proc/cpufreq/cpufreq_power_mode", "3", "0");
-  put(l, "/sys/devices/system/cpu/eas/enable", "0", "2");
   devfreqGov(l, dram, level);
   ppmFloor(c, l, level);
   if (level < 2) return;
@@ -272,7 +269,6 @@ static void background(const Ctx *c, List *l) {
     }
   narrow(l, "background", two);
   narrow(l, "restricted", two);
-  narrow(l, "system-background", little);
 }
 
 static void common(const Ctx *c, List *l, int level) {
@@ -282,15 +278,9 @@ static void common(const Ctx *c, List *l, int level) {
     { "/proc/sys/kernel/task_cpustats_enable", "0", "" },
     { "/proc/sys/kernel/sched_autogroup_enabled", "0", "" },
     { "/proc/sys/kernel/sched_child_runs_first", "1", "" },
-    { "/proc/sys/kernel/sched_nr_migrate", "32", "" },
-    { "/proc/sys/kernel/sched_migration_cost_ns", "50000", "" },
-    { "/proc/sys/kernel/sched_min_granularity_ns", "1000000", "" },
-    { "/proc/sys/kernel/sched_wakeup_granularity_ns", "1500000", "" },
     { "/proc/sys/kernel/split_lock_mitigate", "0", "" },
     { "/proc/sys/vm/page-cluster", "0", "" },
     { "/proc/sys/vm/stat_interval", "120", "" },
-    { "/proc/sys/vm/compaction_proactiveness", "0", "" },
-    { "/proc/sys/vm/vfs_cache_pressure", "80", "" },
     { "/proc/sys/net/ipv4/tcp_low_latency", "1", "" },
     { "/proc/sys/net/ipv4/tcp_ecn", "1", "" },
     { "/proc/sys/net/ipv4/tcp_fastopen", "3", "" },
@@ -308,7 +298,7 @@ static void common(const Ctx *c, List *l, int level) {
   };
   static const char *const flags[] = {
     "/sys/module/mmc_core/parameters/use_spi_crc", "/sys/module/opchain/parameters/chain_on",
-    "/sys/module/cpufreq_bouncing/parameters/enable", "/sys/module/battery_saver/parameters/enabled"
+    "/sys/module/battery_saver/parameters/enabled"
   };
   for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) put(l, fixed[i][0], fixed[i][1], fixed[i][2]);
   for (size_t i = 0; i < sizeof flags / sizeof *flags; i++) off(l, flags[i]);
