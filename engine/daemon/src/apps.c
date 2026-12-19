@@ -13,8 +13,8 @@ By Jv3xz0
 #include <sys/syscall.h>
 #include <unistd.h>
 
-enum { maxMoved = 32, maxSkipped = 128, maxClose = 48, maxClosed = 64, maxCloses = 3, namesLen = 240, listLen = 4096, procsLen = 8192 };
-enum { moderateSomePct = 5, highSomePct = 10, reliefFullPct = 1, criticalFullPct = 10, cachedAdjMin = 200, appUidMin = 10000 };
+enum { maxMoved = 32, maxSkipped = 128, maxClose = 16, maxClosed = 64, maxCloses = 3, namesLen = 240, listLen = 4096, procsLen = 8192 };
+enum { moderateSomePct = 10, highSomePct = 20, reliefFullPct = 5, criticalFullPct = 15, cachedAdjMin = 200, appUidMin = 10000 };
 static char closed[maxClosed][pkgLen];
 static int closes[maxClosed], nClosed;
 static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
@@ -24,7 +24,11 @@ static int isSystemUi(const char *pkg) {
   return !strcmp(pkg, "com.android.systemui") ||
          !strcmp(pkg, "com.android.shell") ||
          !strcmp(pkg, "com.android.keyguard") ||
-         !strncmp(pkg, "com.android.", 12);
+         !strncmp(pkg, "com.android.", 12) ||
+         !strcmp(pkg, "surfaceflinger") ||
+         !strcmp(pkg, "system_server") ||
+         !strncmp(pkg, "composer@", 9) ||
+         !strncmp(pkg, "android.hardware.", 17);
 }
 
 static int listed(const char *list, const char *pkg) {
@@ -137,7 +141,7 @@ static void logClosed(char names[][pkgLen], int n, double avail, double total, c
 
 static int memoryTight(double *avail, double *total, int atStart) {
   char buf[2048];
-  double comfortable, hard;
+  double hard;
   int lvl;
   if (fsRead("/proc/meminfo", buf, sizeof buf) <= 0) return 0;
   *total = memField(buf, "MemTotal:");
@@ -145,27 +149,22 @@ static int memoryTight(double *avail, double *total, int atStart) {
   if (*total <= 0 || *avail <= 0) return 0;
   {
     double swapTotal = memField(buf, "SwapTotal:"), swapFree = memField(buf, "SwapFree:");
-    if (swapTotal > 0 && swapFree < swapTotal * 0.15 && *avail < *total * 0.30) return 1;
+    if (swapTotal > 0 && swapFree < swapTotal * 0.10 && *avail < *total * 0.20) return 1;
   }
   if (*total <= 4608) {
-    comfortable = *total * 0.25;
-    hard = *total * 0.12;
-    if (comfortable < 768) comfortable = 768;
+    hard = *total * 0.08;
     if (hard < 384) hard = 384;
   } else if (*total <= 8192) {
-    comfortable = *total * 0.35;
-    hard = *total * 0.18;
+    hard = *total * 0.10;
   } else {
-    comfortable = 2048;
     hard = 1024;
   }
   if (*avail < hard) return 1;
   lvl = memLevel();
   if (lvl >= 2) return 1;
-  if (*avail >= comfortable) return 0;
   if (lvl >= 1) return 1;
-  if (!fsExists("/proc/pressure/memory")) return atStart;
-  return atStart && *total <= 4608;
+  if (!fsExists("/proc/pressure/memory")) return 0;
+  return 0;
 }
 
 static void sweep(const Ctx *c, int atStart, int force) {
@@ -189,17 +188,18 @@ static void sweep(const Ctx *c, int atStart, int force) {
     }
   }
   int memLvl = memLevel();
-  double pressure = memLvl >= 3 ? 1.0 : memLvl >= 2 ? 0.7 : memLvl >= 1 ? 0.4 : 0.1;
-  cap = force ? 8 : (int)(maxClose * pressure);
-  if (cap < 2) cap = 2;
+  double pressure = memLvl >= 3 ? 1.0 : memLvl >= 2 ? 0.5 : memLvl >= 1 ? 0.25 : 0.1;
+  cap = force ? 6 : (int)(maxClose * pressure);
+  if (cap < 1) cap = 1;
   if (cap > maxClose) cap = maxClose;
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
   while (n < cap && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
     if (!cachedUser(pid)) continue;
     if (isSystemUi(pkg)) continue;
+    if (!strcmp(pkg, c->ses.pkg)) continue;
     int slot = closedSlot(pkg);
-    int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || (slot >= 0 && closes[slot] >= maxCloses);
+    int seen = listed(list, pkg) || (slot >= 0 && closes[slot] >= maxCloses);
     for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], pkg);
     if (seen) continue;
     snprintf(names[n], pkgLen, "%s", pkg);

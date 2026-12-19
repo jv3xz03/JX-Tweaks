@@ -14,7 +14,7 @@ By Jv3xz0
 
 static const int backoffOrder[] = { gTopUclamp, gCpuRate, gMemReclaim, gMemSwap, gIoReadAhead, gIoSched };
 
-enum { cutoffC = 47, checkMs = 2000, cooldownMs = 60000, retryMs = 30000, reliefMs = 90000, lowReliefMs = 30000, pressureReliefMs = 15000, exitMisses = 8, idleHotPct = 40 };
+enum { cutoffC = 47, checkMs = 2000, cooldownMs = 60000, retryMs = 30000, reliefMs = 300000, lowReliefMs = 120000, pressureReliefMs = 60000, exitMisses = 8, idleHotPct = 40 };
 
 static int thermalCutoffC(const Ctx *c) {
   int base = cutoffC;
@@ -567,8 +567,12 @@ static void step(Ctx *c, int64_t now) {
         int wait = (mp >= 2 || iop >= 2) ? pressureReliefMs : (memLowRam() ? lowReliefMs : reliefMs);
         if (c->hasPsi && (mp >= 2 || iop >= 2)) wait = pressureReliefMs;
         if (now - s->cleanAt >= wait) {
-          if (mp >= 1 && appsRelieve(c)) s->cleanAt = now;
-          else if (iop >= 2 && appsRelieveIo(c)) s->cleanAt = now;
+          int inTuning = (s->ph == phBaseline || s->ph == phTrial || s->ph == phMeasure);
+          int heavyLoad = (!isnan(s->last.gpuUtil) && s->last.gpuUtil > 80) || (!isnan(s->last.cluUtil[0]) && s->last.cluUtil[0] > 80);
+          if (!inTuning && !heavyLoad) {
+            if (mp >= 1 && appsRelieve(c)) s->cleanAt = now;
+            else if (iop >= 2 && appsRelieveIo(c)) s->cleanAt = now;
+          }
         }
       }
     }
