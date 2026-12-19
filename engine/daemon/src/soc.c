@@ -22,8 +22,13 @@ static void add(List *l, const char *path, const char *val, const char *restore)
   snprintf(w->restore, sizeof w->restore, "%s", restore);
 }
 
+static int sameVal(const char *path, const char *val) {
+  char cur[valLen];
+  return fsRead(path, cur, sizeof cur) > 0 && !strcmp(cur, val);
+}
+
 static void put(List *l, const char *path, const char *val, const char *restore) {
-  if (fsExists(path) && fsCanWrite(path) == 0) add(l, path, val, restore);
+  if (fsExists(path) && fsCanWrite(path) == 0 && !sameVal(path, val)) add(l, path, val, restore);
 }
 
 static int cmpNum(const void *a, const void *b) {
@@ -99,59 +104,9 @@ static void maliOn(List *l) {
   put(l, path, "always_on", "coarse_demand");
 }
 
-static long long floorKhz(const Policy *p, int level) {
-  long long f = p->maxKhz;
-  if (level > 1) return f;
-  if (!p->nFreq) return 0;
-  for (int i = 0; i < p->nFreq; i++)
-    if (p->freqs[i] * 10 >= p->maxKhz * 6 && p->freqs[i] < f) f = p->freqs[i];
-  return f;
-}
-
-static void ppmFloor(const Ctx *c, List *l, int level) {
-  for (int i = 0; i < c->topo.nPol; i++) {
-    char val[valLen], rest[valLen];
-    long long low = floorKhz(&c->topo.pol[i], level);
-    snprintf(val, sizeof val, "%d %lld", i, c->topo.pol[i].maxKhz);
-    snprintf(rest, sizeof rest, "%d -1|%d %lld", i, i, c->topo.pol[i].maxKhz);
-    put(l, "/proc/ppm/policy/hard_userlimit_max_cpu_freq", val, rest);
-    if (!low) continue;
-    snprintf(val, sizeof val, "%d %lld", i, low);
-    snprintf(rest, sizeof rest, "%d -1|%d %lld", i, i, c->topo.pol[i].minKhz);
-    put(l, "/proc/ppm/policy/hard_userlimit_min_cpu_freq", val, rest);
-  }
-}
-
-static void mtkGpuFix(List *l) {
-  char buf[4096], val[valLen], *p;
-  if (fsExists("/proc/gpufreqv2/fix_target_opp_index")) {
-    put(l, "/proc/gpufreqv2/fix_target_opp_index", "0", "-1");
-    return;
-  }
-  if (fsRead("/proc/gpufreq/gpufreq_opp_dump", buf, sizeof buf) <= 0 || !(p = strstr(buf, "freq = "))) return;
-  snprintf(val, sizeof val, "%ld", strtol(p + 7, NULL, 10));
-  put(l, "/proc/gpufreq/gpufreq_opp_freq", val, "0");
-}
-
-static void ddrForce(List *l) {
-  static char names[512][64];
-  int n = fsList("/sys/devices/platform", names, 512);
-  for (int i = 0; i < n; i++) {
-    char path[pathLen];
-    if (!hasText(names[i], ".dvfsrc")) continue;
-    snprintf(path, sizeof path, "/sys/devices/platform/%s/helio-dvfsrc/dvfsrc_req_ddr_opp", names[i]);
-    put(l, path, "0", "-1|16");
-  }
-}
-
-static void mediatek(const Ctx *c, List *l, int level) {
+static void mediatek(List *l, int level) {
   static const char *const dram[] = { "mtk-dvfsrc-devfreq", NULL };
   devfreqGov(l, dram, level);
-  ppmFloor(c, l, level);
-  if (level < 2) return;
-  put(l, "/sys/kernel/helio-dvfsrc/dvfsrc_force_vcore_dvfs_opp", "0", "-1|16");
-  ddrForce(l);
-  mtkGpuFix(l);
 }
 
 static void qualcomm(List *l, int level) {
@@ -187,34 +142,6 @@ static void tensor(List *l, int level) {
 static void unisoc(List *l, int level) {
   static const char *const gpu[] = { ".gpu", NULL };
   devfreqFloor(l, gpu, level);
-}
-
-static void off(List *l, const char *path) {
-  char cur[valLen];
-  if (fsRead(path, cur, sizeof cur) > 0) put(l, path, *cur >= '0' && *cur <= '9' ? "0" : "N", "");
-}
-
-static void network(List *l) {
-  static const char *const algos[] = { "bbr2", "cubic" };
-  char list[256], pad[260], key[16];
-  if (fsRead("/proc/sys/net/ipv4/tcp_available_congestion_control", list, sizeof list) <= 0) return;
-  snprintf(pad, sizeof pad, " %s ", list);
-  for (size_t i = 0; i < sizeof algos / sizeof *algos; i++) {
-    snprintf(key, sizeof key, " %s ", algos[i]);
-    if (!strstr(pad, key)) continue;
-    put(l, "/proc/sys/net/ipv4/tcp_congestion_control", algos[i], "");
-    return;
-  }
-}
-
-static void schedLib(List *l) {
-  const char *name = "/proc/sys/kernel/sched_lib_name";
-  char cur[valLen] = "";
-  if (!fsExists("/proc/sys/kernel/sched_lib_mask_force")) return;
-  fsRead(name, cur, sizeof cur);
-  if (strlen(cur) >= valLen - 1) return;
-  put(l, name, "libunity.so,libil2cpp.so,libmain.so,libUE4.so", cur[0] ? "" : "none");
-  put(l, "/proc/sys/kernel/sched_lib_mask_force", "255", "");
 }
 
 static unsigned long cpuMask(const char *s) {
@@ -271,71 +198,39 @@ static void background(const Ctx *c, List *l) {
   narrow(l, "restricted", two);
 }
 
-static void common(const Ctx *c, List *l, int level) {
-  static const char *const features[] = { "/sys/kernel/debug/sched_features", "/sys/kernel/debug/sched/features" };
+static void common(const Ctx *c, List *l) {
   static const char *const fixed[][3] = {
     { "/proc/sys/kernel/sched_schedstats", "0", "" },
     { "/proc/sys/kernel/task_cpustats_enable", "0", "" },
-    { "/proc/sys/kernel/sched_autogroup_enabled", "0", "" },
-    { "/proc/sys/kernel/sched_child_runs_first", "1", "" },
     { "/proc/sys/kernel/split_lock_mitigate", "0", "" },
     { "/proc/sys/vm/page-cluster", "0", "" },
-    { "/proc/sys/vm/stat_interval", "120", "" },
-    { "/proc/sys/net/ipv4/tcp_low_latency", "1", "" },
-    { "/proc/sys/net/ipv4/tcp_ecn", "1", "" },
-    { "/proc/sys/net/ipv4/tcp_fastopen", "3", "" },
-    { "/proc/sys/net/ipv4/tcp_sack", "1", "" },
-    { "/proc/sys/net/ipv4/tcp_timestamps", "0", "" },
-    { "/proc/task_info/task_sched_info/task_sched_info_enable", "0", "1" },
-    { "/proc/oplus_scheduler/sched_assist/sched_assist_enabled", "0", "1" },
-    { "/dev/stune/top-app/schedtune.prefer_idle", "1", "" },
-    { "/dev/stune/top-app/schedtune.boost", "1", "" },
-    { "/proc/touchpanel/game_switch_enable", "1", "0" },
-    { "/proc/touchpanel/oplus_tp_limit_enable", "0", "1" },
-    { "/proc/touchpanel/oppo_tp_limit_enable", "0", "1" },
-    { "/proc/touchpanel/oplus_tp_direction", "1", "0" },
-    { "/proc/touchpanel/oppo_tp_direction", "1", "0" }
-  };
-  static const char *const flags[] = {
-    "/sys/module/mmc_core/parameters/use_spi_crc", "/sys/module/opchain/parameters/chain_on",
-    "/sys/module/battery_saver/parameters/enabled"
+    { "/proc/sys/vm/stat_interval", "120", "" }
   };
   for (size_t i = 0; i < sizeof fixed / sizeof *fixed; i++) put(l, fixed[i][0], fixed[i][1], fixed[i][2]);
-  for (size_t i = 0; i < sizeof flags / sizeof *flags; i++) off(l, flags[i]);
-  for (int i = 0; i < 2; i++) {
-    put(l, features[i], "NEXT_BUDDY", "NO_NEXT_BUDDY");
-    put(l, features[i], "NO_TTWU_QUEUE", "TTWU_QUEUE");
-  }
   for (int i = 0; i < c->blk.n; i++) {
-    static const char *const node[][2] = { { "iostats", "0" }, { "add_random", "0" }, { "nr_requests", "64" } };
-    for (int k = 0; k < 3; k++) {
+    static const char *const node[][2] = { { "iostats", "0" }, { "add_random", "0" } };
+    for (int k = 0; k < 2; k++) {
       char path[pathLen];
       snprintf(path, sizeof path, "/sys/block/%s/queue/%s", c->blk.name[i], node[k][0]);
       put(l, path, node[k][1], "");
     }
   }
-  static const char *const storage[] = { ".ufshc", "mmc", NULL };
-  devfreqGov(l, storage, level);
-  put(l, "/sys/devices/system/cpu/cpu1/online", "1", "");
-  put(l, "/sys/kernel/fpsgo/common/fpsgo_enable", "0", "");
-  network(l);
-  schedLib(l);
   background(c, l);
 }
 
 int socPlan(const Ctx *c, int level, Wr *out, int max) {
   List l = { out, 0, max };
-  for (int i = 0; i < c->topo.nPol; i++) {
+  for (int i = 0; i < c->topo.nPol && level > 1; i++) {
     char path[pathLen], val[valLen];
     snprintf(path, sizeof path, "%s/scaling_governor", c->topo.pol[i].dir);
-    if (level > 1) put(&l, path, "performance", "");
+    put(&l, path, "performance", "");
     snprintf(path, sizeof path, "%s/scaling_max_freq", c->topo.pol[i].dir);
     snprintf(val, sizeof val, "%lld", c->topo.pol[i].maxKhz);
     put(&l, path, val, "");
   }
-  common(c, &l, level);
+  common(c, &l);
   switch (c->dev.soc) {
-    case socMediatek: mediatek(c, &l, level); break;
+    case socMediatek: mediatek(&l, level); break;
     case socQualcomm: qualcomm(&l, level); break;
     case socExynos: exynos(&l, level); break;
     case socTensor: tensor(&l, level); break;

@@ -79,7 +79,7 @@ Defaults live in `engine/profiles/common.conf`. JXProfiler writes the active pro
 | Key | Effect |
 | --- | --- |
 | `timeline=0` | Turns off match timeline sampling |
-| `priority=0` | Turns off `nice -20` and realtime I/O priority for the game process |
+| `priority=0` | Turns off game process priority boost (`nice -10` and best-effort high I/O priority) |
 | `adaptive=1` | Enables measured trials. Without it, saved Max profiles load as Performance |
 | `verify.allowUnverified=1` | Allows applying tweaks when no frame data is available |
 
@@ -88,15 +88,15 @@ Apps listed in `notifList.txt` (copied to `/data/adb/jxtweaks` on install) are m
 ## Warnings
 
 - With Disable Thermal Throttling on, battery overcurrent protection is also stopped (only at 30% battery or more) and thermal zones use `step_wise`. JXDaemon applies no temperature back-off of its own below the 47 C battery cutoff, and the Android thermal status is held at none. Kernel and hardware emergency protection is not touched.
-- Background apps are closed only when free memory is low for the phone's RAM size. During a game this is rechecked at most every 90 seconds, and only while memory pressure is 10% or higher.
+- Background apps are closed only when free memory is low for the phone's RAM size. During a game this is rechecked at most every 30 seconds on low-RAM devices and every 90 seconds on other devices, only while memory is tight or pressure reaches 5% some / 1% full.
 - You are responsible for what you change on your device. See [TOS.md](TOS.md).
 
 ## Known limitations
 
 - No FPS gain is promised. A tweak stays only when it measures better on your device.
 - Frame data comes from `SurfaceFlinger --latency`. When that returns no frames, `--timestats` is used instead, with 1 ms histogram resolution. With no frame data, nothing is applied unless `verify.allowUnverified=1` is set.
-- Write-only controls (PPM, dvfsrc, cpufreq modes, gpufreqv2) are reported as unverified, and their restore cannot be confirmed.
-- FPSGO is disabled and block iostats are turned off, so storage latency detail shows as unavailable.
+- Write-only controls are reported as unverified, and their restore cannot be confirmed.
+- Block iostats are turned off, so storage latency detail may show as unavailable. Vendor FPSGO and SoC scheduler controls are left stock.
 - GPU load shows as unavailable until a source reports a value above zero.
 - IRQ affinity and thread affinity are monitored, never forced.
 - The effect of the SoC controls on frame pacing is not benchmarked.

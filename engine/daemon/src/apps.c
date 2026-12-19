@@ -232,9 +232,9 @@ void appsBoost(const Ctx *c, int pid) {
   appsUnboost();
   errno = 0;
   oldNice = getpriority(PRIO_PROCESS, (id_t)pid);
-  if (errno || setpriority(PRIO_PROCESS, (id_t)pid, -20)) return;
+  if (errno || setpriority(PRIO_PROCESS, (id_t)pid, -10)) return;
   oldIo = syscall(SYS_ioprio_get, 1, pid);
-  syscall(SYS_ioprio_set, 1, pid, 1 << 13);
+  syscall(SYS_ioprio_set, 1, pid, 2 << 13);
   boosted = pid;
-  logSuccess("game process priority raised (nice -20, realtime io)");
+  logSuccess("game process priority raised (nice -10, best-effort high io)");
 }

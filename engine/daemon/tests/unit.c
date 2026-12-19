@@ -133,6 +133,9 @@ static void fixture(int kind) {
     put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/max_freq", "680000000");
     put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/cur_freq", "285000000");
     put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/available_frequencies", "285000000 400000000 500000000 600000000 680000000");
+    put("/sys/class/kgsl/kgsl-3d0/devfreq/min_freq", "285000000");
+    put("/sys/class/kgsl/kgsl-3d0/devfreq/max_freq", "680000000");
+    put("/sys/class/kgsl/kgsl-3d0/devfreq/available_frequencies", "285000000 400000000 500000000 600000000 680000000");
     put("/sys/class/devfreq/soc:qcom,gpubw/min_freq", "0");
     put("/sys/class/devfreq/soc:qcom,gpubw/max_freq", "9000");
     put("/sys/class/devfreq/soc:qcom,gpubw/cur_freq", "0");
@@ -236,20 +239,20 @@ static void testPlanners(void) {
   ctxInit(&c);
   n = twPlan(&c, gCpuFloor, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 3, "three floors");
-  check(!strcmp(w[0].val, "800000") && !strcmp(w[1].val, "1000000") && !strcmp(w[2].val, "1200000"), "floor values from freq tables");
+  check(!strcmp(w[0].val, "1200000") && !strcmp(w[1].val, "2000000") && !strcmp(w[2].val, "1800000"), "floor values from freq tables");
   put("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq", "1200000");
   n = twPlan(&c, gCpuFloor, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 2, "raise only skips cluster already above target");
   n = twPlan(&c, gCpuFloor, &c.plan.prof[0], 1u << 2, w, maxWrites, why, sizeof why);
   check(n == 1 && strstr(w[0].path, "policy7"), "cluster mask targets one cluster");
   n = twPlan(&c, gGpuFloor, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 0 && why[0], "gpu floor already satisfied");
+  check(n == 1 && !strcmp(w[0].val, "500000000"), "gpu floor raised to balanced target");
   n = twPlan(&c, gGpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
   check(n >= 1 && atof(w[n - 1].val) > 500000000.0, "performance gpu floor picks the top table value");
   n = twPlan(&c, gTopUclamp, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 1 && !strcmp(w[0].val, "12.00"), "uclamp");
+  check(n == 1 && !strcmp(w[0].val, "40.00"), "uclamp");
   n = twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 1 && !strcmp(w[0].val, "80"), "swappiness lowered");
+  check(n == 1 && !strcmp(w[0].val, "60"), "swappiness lowered");
   put("/proc/sys/vm/swappiness", "60");
   n = twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 0, "swappiness never raised");
@@ -262,9 +265,9 @@ static void testPlanners(void) {
   n = twPlan(&c, gIoSched, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "mq-deadline"), "io scheduler from available list");
   n = twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 1 && !strcmp(w[0].val, "256"), "read ahead raised");
+  check(n == 1 && !strcmp(w[0].val, "32"), "read ahead lowered");
   n = twPlan(&c, gCpuRate, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 3 && !strcmp(w[0].val, "1000"), "rate limit lowered");
+  check(n == 3 && !strcmp(w[0].val, "500"), "rate limit lowered");
 }
 
 static void testFrames(void) {
@@ -758,6 +761,7 @@ static void simSetup(int mode, int unverified, int dnd) {
   logOpen(p, 131072);
   ctxInit(&c);
   c.plan.loaded = 1;
+  c.plan.adaptive = 1;
   c.plan.unverified = unverified;
   for (int g2 = 0; g2 < gCount; g2++) c.plan.enabled[g2] = 1;
   c.plan.warmupSec = 1;
@@ -821,7 +825,7 @@ static void testSessionImprove(void) {
   check(c.ses.res[0].group == gCpuFloor && c.ses.res[0].v == vdImproved, "cpuFloor measured improved");
   check(c.ses.nRes >= 2 && c.ses.res[1].group == gCpuRate && c.ses.res[1].v == vdNeutral, "cpuRate measured neutral and reverted");
   check(c.ses.fnd.on[fnDvfsLag] && (c.ses.fnd.cluMask & 4u), "dvfs lag detected before tweaking");
-  check(rdNum("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq") == 1200000, "kept floor stays applied");
+  check(rdNum("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq") == 1800000, "kept floor stays applied");
   check(rdNum("/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq") == 400000, "unflagged cluster untouched");
   check(rdNum("/sys/devices/system/cpu/cpufreq/policy7/schedutil/up_rate_limit_us") == 5000, "neutral change reverted");
   check(engGroupActive(&c.eng, gCpuFloor) && !engGroupActive(&c.eng, gCpuRate) && access(journalFile, F_OK) == 0, "journal holds only kept group");
@@ -1005,6 +1009,9 @@ static void socNodes(void) {
   put("/proc/gpufreq/gpufreq_opp_dump", "[0] freq = 950000, volt = 1\n[1] freq = 900000, volt = 1\n");
   put(dvfs, "userspace");
   put("/sys/class/devfreq/mtk-dvfsrc-devfreq/available_frequencies", "800000000 1600000000 3200000000");
+  put("/sys/class/devfreq/mtk-dvfsrc-devfreq/min_freq", "800000000");
+  put("/sys/class/devfreq/mtk-dvfsrc-devfreq/max_freq", "3200000000");
+  put("/sys/kernel/fpsgo/common/fpsgo_enable", "1");
   put(eara, "1");
   put(svcProp, "running");
   setenv("JXROOT", root, 1);
@@ -1021,8 +1028,9 @@ static void testSessionSoc(void) {
   check(runUntil(phSteady, 200) && c.ses.ver == vsMax, "max applies without frame data");
   textIs(gov7, "performance");
   textIs(mali, "coarse_demand");
-  textIs(opp, "950000");
+  textIs(opp, "fixed frequency off");
   textIs(dvfs, "performance");
+  textIs("/sys/kernel/fpsgo/common/fpsgo_enable", "1");
   textIs(eara, "1");
   textIs(svcProp, "running");
   put(gov7, "schedutil");
@@ -1031,8 +1039,9 @@ static void testSessionSoc(void) {
   leaveGame();
   textIs(gov7, "schedutil");
   textIs(mali, "coarse_demand");
-  textIs(opp, "0");
+  textIs(opp, "fixed frequency off");
   textIs(dvfs, "userspace");
+  textIs("/sys/kernel/fpsgo/common/fpsgo_enable", "1");
   check(access(journalFile, F_OK) != 0, "soc journal cleared");
 }
 
@@ -1046,7 +1055,8 @@ static void testSessionBalancedDirect(void) {
   check(runUntil(phSteady, 200) && c.ses.ver == vsApplied, "balanced applies at game start");
   double low = rdNum("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq");
   check(low >= 1800000 && low < 3000000, "balanced floors the cpu near 60 percent, not at the top");
-  check(rdNum("/proc/sys/vm/swappiness") == 80, "balanced lowers swappiness from the profile");
+  textIs("/sys/devices/system/cpu/cpufreq/policy7/scaling_governor", "schedutil");
+  check(rdNum("/proc/sys/vm/swappiness") == 60, "balanced lowers swappiness from the profile");
   leaveGame();
   check(rdNum("/proc/sys/vm/swappiness") == 100, "swappiness restored on exit");
   check(!gamesSet(&c.games, "com.example.old", 1, 0, "max", 0), "old max profile is accepted");
@@ -1066,7 +1076,8 @@ static void testBatteryProtectRestore(void) {
 
 static void testBackgroundAndTimeline(void) {
   static Wr w[maxWrites];
-  int n, hit = 0, sbHit = 0, mtkHit = 0, schedHit = 0;
+  int n, hit = 0, sbHit = 0, mtkHit = 0, schedHit = 0, ioHit = 0, storageHit = 0;
+  int nrReqHit = 0, sameHit = 0, iostatHit = 0, randomHit = 0;
   char *text;
   SocVendor oldSoc;
   simSetup(4, 0, 0);
@@ -1079,7 +1090,25 @@ static void testBackgroundAndTimeline(void) {
   put("/sys/devices/system/cpu/eas/enable", "1\n");
   put("/proc/sys/kernel/sched_min_granularity_ns", "3000000\n");
   put("/proc/sys/kernel/sched_migration_cost_ns", "500000\n");
+  put("/proc/sys/kernel/sched_autogroup_enabled", "1\n");
+  put("/proc/sys/kernel/sched_child_runs_first", "0\n");
+  put("/proc/sys/kernel/sched_lib_name", "none\n");
+  put("/proc/sys/kernel/sched_lib_mask_force", "0\n");
+  put("/sys/kernel/debug/sched_features", "NO_NEXT_BUDDY\n");
+  put("/proc/oplus_scheduler/sched_assist/sched_assist_enabled", "1\n");
+  put("/dev/stune/top-app/schedtune.boost", "0\n");
+  put("/proc/touchpanel/game_switch_enable", "0\n");
+  put("/sys/module/mmc_core/parameters/use_spi_crc", "Y\n");
   put("/sys/module/cpufreq_bouncing/parameters/enable", "1\n");
+  put("/proc/sys/net/ipv4/tcp_low_latency", "0\n");
+  put("/proc/sys/net/ipv4/tcp_ecn", "2\n");
+  put("/proc/sys/kernel/sched_schedstats", "0\n");
+  put("/sys/block/sda/queue/iostats", "1\n");
+  put("/sys/block/sda/queue/add_random", "1\n");
+  put("/sys/block/sda/queue/nr_requests", "128\n");
+  put("/sys/class/devfreq/mmc0/governor", "simple_ondemand\n");
+  put("/sys/class/devfreq/mmc0/available_frequencies", "100000000 200000000\n");
+  put("/sys/kernel/fpsgo/common/fpsgo_enable", "1\n");
   n = socPlan(&c, 2, w, maxWrites);
   for (int i = 0; i < n; i++) {
     if (!strcmp(w[i].path, "/dev/cpuset/background/cpus")) hit = !strcmp(w[i].val, "0-1");
@@ -1088,13 +1117,28 @@ static void testBackgroundAndTimeline(void) {
         strstr(w[i].path, "eas/enable"))
       mtkHit = 1;
     if (strstr(w[i].path, "sched_min_granularity_ns") || strstr(w[i].path, "sched_migration_cost_ns") ||
-        strstr(w[i].path, "cpufreq_bouncing"))
+        strstr(w[i].path, "sched_autogroup") || strstr(w[i].path, "sched_child_runs_first") ||
+        strstr(w[i].path, "sched_lib") || strstr(w[i].path, "sched_features") ||
+        strstr(w[i].path, "sched_assist") || strstr(w[i].path, "schedtune") ||
+        strstr(w[i].path, "touchpanel") || strstr(w[i].path, "cpufreq_bouncing"))
       schedHit = 1;
+    if (strstr(w[i].path, "tcp_") || strstr(w[i].path, "use_spi_crc") || strstr(w[i].path, "fpsgo"))
+      ioHit = 1;
+    if (strstr(w[i].path, "mmc0")) storageHit = 1;
+    if (strstr(w[i].path, "nr_requests")) nrReqHit = 1;
+    if (strstr(w[i].path, "sched_schedstats")) sameHit = 1;
+    if (strstr(w[i].path, "iostats")) iostatHit = !strcmp(w[i].val, "0");
+    if (strstr(w[i].path, "add_random")) randomHit = !strcmp(w[i].val, "0");
   }
   check(hit, "background apps are limited to two little cores");
   check(!sbHit, "system-background cpuset is left stock for SystemUI");
   check(!mtkHit, "mediatek vendor modes and EAS are left stock");
-  check(!schedHit, "scheduler placement defaults and vendor flags are left stock");
+  check(!schedHit, "global scheduler and vendor sched knobs are left stock");
+  check(!ioHit, "tcp, module flags and fpsgo are left stock");
+  check(!storageHit, "storage devfreq is left stock");
+  check(!nrReqHit, "block queue depth is left stock");
+  check(!sameHit, "values already at target are skipped");
+  check(iostatHit && randomHit, "block stats overhead is reduced");
   c.dev.soc = oldSoc;
   timelineStart("com.example.game", 1000);
   timelineTick("com.example.game", 50, 3000);
@@ -1312,7 +1356,7 @@ static void testCompat(void) {
   twProbe(&c);
   check(c.supported[gIoReadAhead], "read-ahead falls back to the bdi node");
   n = twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
-  check(n == 1 && !strcmp(w[0].path, "/sys/class/bdi/8:0/read_ahead_kb") && !strcmp(w[0].val, "256"), "read-ahead planned on the bdi node");
+  check(n == 1 && !strcmp(w[0].path, "/sys/class/bdi/8:0/read_ahead_kb") && !strcmp(w[0].val, "32"), "read-ahead planned on the bdi node");
 
   fixture(1);
   for (int i = 0; i < 300; i++) {

@@ -164,9 +164,9 @@ static const Key profKeys[] = {
 };
 
 static void setProfileDefaults(Profile *p, const char *name, int level) {
-  static const double floorPct[] = { 35, 100 }, capPct[] = { 55, 100 }, rateUs[] = { 1000, 500 };
-  static const double uclamp[] = { 12, 40 }, gpuFloor[] = { 30, 100 }, gpuCap[] = { 55, 100 };
-  static const double watermark[] = { 30, 40 }, swappiness[] = { 80, 60 }, readAhead[] = { 256, 32 };
+  static const double floorPct[] = { 60, 100 }, capPct[] = { 80, 100 }, rateUs[] = { 500, 500 };
+  static const double uclamp[] = { 40, 40 }, gpuFloor[] = { 60, 100 }, gpuCap[] = { 80, 100 };
+  static const double watermark[] = { 40, 40 }, swappiness[] = { 60, 60 }, readAhead[] = { 32, 32 };
   memset(p, 0, sizeof *p);
   snprintf(p->name, sizeof p->name, "%s", name);
   p->cpuFloorPct = floorPct[level];
@@ -199,7 +199,7 @@ void planDefaults(PlanCfg *p) {
   p->th = (Thresholds){ 70, 65, 60, 0.5, 2000, 85, 80, 95, 5, 1, 20, 2000, 5, 15, 3, 60, 2 };
   setProfileDefaults(&p->prof[0], "balanced", 0);
   setProfileDefaults(&p->prof[1], "performance", 1);
-  p->adaptive = 1;
+  p->adaptive = 0;
 }
 
 const Profile *planProfile(const PlanCfg *p, const char *name) {

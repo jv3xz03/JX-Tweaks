@@ -85,6 +85,10 @@ def build(kind="qualcomm"):
         put(g + "/max_freq", "680000000")
         put(g + "/cur_freq", "285000000")
         put(g + "/available_frequencies", "285000000 400000000 500000000 600000000 680000000")
+        k = "/sys/class/kgsl/kgsl-3d0/devfreq"
+        put(k + "/min_freq", "285000000")
+        put(k + "/max_freq", "680000000")
+        put(k + "/available_frequencies", "285000000 400000000 500000000 600000000 680000000")
         put("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage", "42 %")
         put("/sys/class/kgsl/kgsl-3d0/gpu_model", "Adreno740")
         put("/dev/cpuctl/top-app/cpu.uclamp.min", "0.00")

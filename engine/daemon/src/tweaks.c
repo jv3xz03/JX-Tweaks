@@ -211,7 +211,7 @@ static int plan(const Ctx *c, int g, const Profile *pr, unsigned mask, int probe
     case gIoReadAhead: return planReadAhead(c, pr, probe, o, max, why, wn);
     case gIoSched: return planIoSched(c, pr, probe, o, max, why, wn);
     case gSoc: {
-      int n = socPlan(c, 2, o, max);
+      int n = socPlan(c, !strcmp(pr->name, "performance") ? 2 : 1, o, max);
       if (!n) setWhy(why, wn, "no SoC control found");
       return n;
     }
