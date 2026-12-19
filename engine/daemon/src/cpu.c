@@ -348,3 +348,40 @@ int procScan(Proc *out, int max) {
   }
   return cnt;
 }
+
+static int thrCmp(const void *a, const void *b) {
+  const Thr *ta = (const Thr *)a, *tb = (const Thr *)b;
+  return (tb->ticks > ta->ticks) - (tb->ticks < ta->ticks);
+}
+
+void thrReadTop(int pid, ThrSnap *s, int maxThreads) {
+  static char names[maxThr][64];
+  char path[96], buf[1024], scratch[1024], comm[32], *tok[64];
+  int n = fsList("/proc/%d/task", names, maxThr);
+  Thr tmp[maxThr];
+  int cnt = 0;
+  for (int i = 0; i < n && cnt < maxThr; i++) {
+    Thr *t = &tmp[cnt];
+    snprintf(path, sizeof path, "/proc/%d/task/%s/stat", pid, names[i]);
+    if (fsReadRaw(path, buf, sizeof buf) <= 0) continue;
+    int nt = statFields(buf, comm, sizeof comm, scratch, sizeof scratch, tok, 64);
+    if (nt < 37) continue;
+    memset(t, 0, sizeof *t);
+    t->tid = atoi(names[i]);
+    snprintf(t->comm, sizeof t->comm, "%.15s", comm);
+    t->ticks = strtoull(tok[11], NULL, 10) + strtoull(tok[12], NULL, 10);
+    t->cpu = atoi(tok[36]);
+    snprintf(path, sizeof path, "/proc/%d/task/%s/schedstat", pid, names[i]);
+    if (fsReadRaw(path, buf, sizeof buf) > 0) {
+      unsigned long long run, wait, sl;
+      if (sscanf(buf, "%llu %llu %llu", &run, &wait, &sl) == 3) {
+        t->waitNs = wait;
+        t->slices = sl;
+      }
+    }
+    cnt++;
+  }
+  qsort(tmp, cnt, sizeof(Thr), thrCmp);
+  s->n = cnt < maxThreads ? cnt : maxThreads;
+  memcpy(s->t, tmp, s->n * sizeof(Thr));
+}

@@ -16,6 +16,16 @@ static const int backoffOrder[] = { gTopUclamp, gCpuRate, gMemReclaim, gMemSwap,
 
 enum { cutoffC = 47, checkMs = 2000, cooldownMs = 60000, retryMs = 30000, reliefMs = 90000, lowReliefMs = 30000, pressureReliefMs = 15000, exitMisses = 8, idleHotPct = 40 };
 
+static int thermalCutoffC(const Ctx *c) {
+  int base = cutoffC;
+  if (c->dev.soc == socMediatek || c->dev.soc == socUnisoc) base = 45;
+  else if (c->dev.soc == socQualcomm) base = 48;
+  else if (c->dev.soc == socExynos || c->dev.soc == socTensor) base = 46;
+  MemInfo m;
+  if (memInfoRead(&m) && m.totalKb <= 4608LL * 1024) base -= 2;
+  return base;
+}
+
 static const int pinGroups[] = { gSoc, gGpuFloor, gCpuFloor };
 
 void sesInit(Ctx *c) { memset(&c->ses, 0, sizeof c->ses); }
@@ -65,8 +75,9 @@ static void thermalOn(Ctx *c) {
   Session *s = &c->ses;
   double tb = thermBat(&c->therm);
   int found, n, failed = 0;
+  int dynCutoff = thermalCutoffC(c);
   if (s->cutoff || s->lockout || engGroupActive(&c->eng, gThermal)) return;
-  if (isnan(tb) || tb >= cutoffC) {
+  if (isnan(tb) || tb >= dynCutoff) {
     s->cutoff = 1;
     logError(isnan(tb) ? "Cutoff: battery temperature unreadable, thermal throttling left stock"
                        : "Cutoff: battery too hot, thermal throttling left stock");
@@ -87,9 +98,10 @@ static void thermalOn(Ctx *c) {
 static void cutoffCheck(Ctx *c) {
   Session *s = &c->ses;
   double tb;
+  int dynCutoff = thermalCutoffC(c);
   if (!s->cfg.thermal || s->cutoff) return;
   tb = thermBat(&c->therm);
-  if (!isnan(tb) && tb < cutoffC) return;
+  if (!isnan(tb) && tb < dynCutoff) return;
   engRevertGroup(&c->eng, gThermal);
   s->cutoff = 1;
   logSuccess("Cutoff: battery %.1f C, stock thermal throttling restored", tb);
@@ -122,6 +134,8 @@ static void sesStart(Ctx *c, const FgApp *app, int64_t now) {
   snprintf(c->eng.game, sizeof c->eng.game, "%s", app->pkg);
   frameSessionReset();
   timelineStart(s->pkg, nowMs());
+  framePaceInit(app->pkg);
+  framePaceSetTargetFps(c->plan.th.targetFps);
   logSuccess("game detected: %s (pid %d, profile %s)", app->pkg, app->pid, g->profile);
   if (g->dnd) dndApply(&c->eng);
   if (g->thermal) thermalOn(c);
@@ -169,6 +183,7 @@ void sesStop(Ctx *c, const char *why) {
   blind = engBlindCount(&c->eng);
   left = engRevertAll(&c->eng);
   frameSessionEnd();
+  framePaceEnd();
   if (left) logError("restore incomplete after %s: %d entries remain, retrying while idle", s->pkg, left);
   else if (blind) logSuccess("game exit (%s): readable controls restored, %d write-only controls released without readback", why, blind);
   else logSuccess("game exit (%s): all changes restored", why);
@@ -237,11 +252,22 @@ static void guard(Ctx *c) {
   Session *s = &c->ses;
   double tc = thermCpu(&c->therm), tg = thermGpu(&c->therm), tb = thermBat(&c->therm);
   if (s->cfg.thermal && !s->cutoff) return;
-  int hard = (!isnan(tc) && tc >= c->plan.limCpuC) || (!isnan(tg) && tg >= c->plan.limGpuC) ||
+  int dynCpuLim = c->plan.limCpuC;
+  int dynGpuLim = c->plan.limGpuC;
+  if (c->dev.soc == socMediatek || c->dev.soc == socUnisoc) {
+    dynCpuLim -= 3;
+    dynGpuLim -= 3;
+  }
+  MemInfo m;
+  if (memInfoRead(&m) && m.totalKb <= 4608LL * 1024) {
+    dynCpuLim -= 2;
+    dynGpuLim -= 2;
+  }
+  int hard = (!isnan(tc) && tc >= dynCpuLim) || (!isnan(tg) && tg >= dynGpuLim) ||
              (!isnan(tb) && tb >= c->plan.limBatC);
   int soft = (!s->lockout || pinned(c)) &&
-             ((!isnan(tc) && tc >= c->plan.limCpuC - c->plan.softMarginC) ||
-              (!isnan(tg) && tg >= c->plan.limGpuC - c->plan.softMarginC) ||
+             ((!isnan(tc) && tc >= dynCpuLim - c->plan.softMarginC) ||
+              (!isnan(tg) && tg >= dynGpuLim - c->plan.softMarginC) ||
               (!isnan(tb) && tb >= c->plan.limBatC - c->plan.softMarginC));
   if (!engActiveCount(&c->eng) && s->ph != phTrial && s->ph != phBaseline) return;
   if (hard) {
@@ -492,9 +518,20 @@ static void trial(Ctx *c, int64_t now) {
 }
 
 static int cooled(const Ctx *c) {
-  double m = c->plan.softMarginC + 1;
-  return !(thermCpu(&c->therm) >= c->plan.limCpuC - m) && !(thermGpu(&c->therm) >= c->plan.limGpuC - m) &&
-         thermBat(&c->therm) < c->plan.limBatC - m;
+  double margin = c->plan.softMarginC + 1;
+  int dynCpuLim = c->plan.limCpuC;
+  int dynGpuLim = c->plan.limGpuC;
+  if (c->dev.soc == socMediatek || c->dev.soc == socUnisoc) {
+    dynCpuLim -= 3;
+    dynGpuLim -= 3;
+  }
+  MemInfo mi;
+  if (memInfoRead(&mi) && mi.totalKb <= 4608LL * 1024) {
+    dynCpuLim -= 2;
+    dynGpuLim -= 2;
+  }
+  return !(thermCpu(&c->therm) >= dynCpuLim - margin) && !(thermGpu(&c->therm) >= dynGpuLim - margin) &&
+         thermBat(&c->therm) < c->plan.limBatC - margin;
 }
 
 static void resume(Ctx *c, int64_t now) {
@@ -528,6 +565,7 @@ static void step(Ctx *c, int64_t now) {
       {
         int mp = memLevel(), iop = ioPressure();
         int wait = (mp >= 2 || iop >= 2) ? pressureReliefMs : (memLowRam() ? lowReliefMs : reliefMs);
+        if (c->hasPsi && (mp >= 2 || iop >= 2)) wait = pressureReliefMs;
         if (now - s->cleanAt >= wait) {
           if (mp >= 1 && appsRelieve(c)) s->cleanAt = now;
           else if (iop >= 2 && appsRelieveIo(c)) s->cleanAt = now;
@@ -548,6 +586,9 @@ static void step(Ctx *c, int64_t now) {
       s->ph = phMeasure;
       s->measures = 0;
     }
+  }
+  if (s->ph == phSteady && framePaceActive()) {
+    framePaceTick(now);
   }
   switch (s->ph) {
     case phWarmup:
@@ -598,6 +639,6 @@ int sesTick(Ctx *c, int64_t now) {
     }
   }
   if (s->active) step(c, now);
-  if (s->active && (s->winOpen || s->ph == phTrial || s->ph == phBaseline || s->ph == phMeasure)) return c->plan.sampleMs;
-  return s->active ? 1000 : c->plan.idleMs;
+  int baseInterval = s->active && (s->winOpen || s->ph == phTrial || s->ph == phBaseline || s->ph == phMeasure) ? c->plan.sampleMs : (s->active ? 1000 : c->plan.idleMs);
+  return c->sampler.adaptive ? c->sampler.sampleMs : baseInterval;
 }

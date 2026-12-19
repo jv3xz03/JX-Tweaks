@@ -41,6 +41,22 @@ static void cpuLive(Ctx *c) {
   c->stT = now;
 }
 
+static int sysUiPid(void) __attribute__((unused));
+static int sysUiPid(void) {
+  static int cached = 0;
+  if (cached) return cached;
+  char path[64], buf[256];
+  static const char *candidates[] = { "com.android.systemui", "com.android.shell", NULL };
+  for (int i = 0; candidates[i]; i++) {
+    snprintf(path, sizeof path, "/proc/$(pidof %s 2>/dev/null)/stat", candidates[i]);
+    if (fsReadRaw(path, buf, sizeof buf) > 0) {
+      int pid = atoi(buf);
+      if (pid > 0) { cached = pid; return pid; }
+    }
+  }
+  return 0;
+}
+
 static double psiAvg10(const char *path, const char *kind) {
   char b[256], *l, *t;
   if (fsReadRaw(path, b, sizeof b) <= 0 || !(l = strstr(b, kind)) || !(t = strstr(l, "avg10="))) return NAN;
@@ -451,13 +467,14 @@ static int cmdDaemon(Ctx *c) {
   sesInit(c);
   dsInit(c);
   rfInit(c);
+  samplerInit(c);
   {
     PsiSet ps;
     c->hasPsi = psiRead(&ps) > 0;
   }
   if (!c->hasPsi) logError("pressure stall information unavailable: CPU, memory and I/O stall analysis disabled");
   c->hasSf = frameProbe();
-  if (!c->hasSf) logError("SurfaceFlinger unavailable: frame pacing cannot be measured");
+  if (!c->hasSf) logError("SurfaceFlinger unavailable: frame measurement disabled, using fallback timing");
   cpuLive(c);
   signal(SIGTERM, onSignal);
   signal(SIGINT, onSignal);
@@ -483,6 +500,7 @@ static int cmdDaemon(Ctx *c) {
       if (now >= next) {
         cpuLive(c);
         next = now + sesTick(c, now);
+        samplerTick(c, now);
       }
     }
   }

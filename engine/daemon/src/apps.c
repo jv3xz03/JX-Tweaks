@@ -20,6 +20,13 @@ static int closes[maxClosed], nClosed;
 static int moved[maxMoved], nMoved, skipped[maxSkipped], nSkipped, boosted, oldNice;
 static long oldIo;
 
+static int isSystemUi(const char *pkg) {
+  return !strcmp(pkg, "com.android.systemui") ||
+         !strcmp(pkg, "com.android.shell") ||
+         !strcmp(pkg, "com.android.keyguard") ||
+         !strncmp(pkg, "com.android.", 12);
+}
+
 static int listed(const char *list, const char *pkg) {
   size_t n = strlen(pkg);
   for (const char *p = list; (p = strstr(p, pkg)); p += n)
@@ -181,13 +188,17 @@ static void sweep(const Ctx *c, int atStart, int force) {
       total = (double)mi.totalKb / 1024.0;
     }
   }
-  cap = force ? 8 : (total <= 4608 ? (memLevel() >= 2 || avail < total * 0.12 ? 16 : 8) : maxClose);
+  int memLvl = memLevel();
+  double pressure = memLvl >= 3 ? 1.0 : memLvl >= 2 ? 0.7 : memLvl >= 1 ? 0.4 : 0.1;
+  cap = force ? 8 : (int)(maxClose * pressure);
+  if (cap < 2) cap = 2;
+  if (cap > maxClose) cap = maxClose;
   readList(c, list, sizeof list);
   if (fsRead("/dev/cpuset/background/cgroup.procs", buf, sizeof buf) <= 0) buf[0] = 0;
   while (n < cap && (pid = nextApp(&p, pkg, sizeof pkg, 0))) {
-    int slot;
     if (!cachedUser(pid)) continue;
-    slot = closedSlot(pkg);
+    if (isSystemUi(pkg)) continue;
+    int slot = closedSlot(pkg);
     int seen = listed(list, pkg) || !strcmp(pkg, c->ses.pkg) || (slot >= 0 && closes[slot] >= maxCloses);
     for (int i = 0; i < n && !seen; i++) seen = !strcmp(names[i], pkg);
     if (seen) continue;
@@ -257,12 +268,15 @@ void appsUnboost(void) {
 
 void appsBoost(const Ctx *c, int pid) {
   if (!c->plan.priority || pid <= 1 || pid == boosted) return;
+  char path[64], cmd[pkgLen];
+  snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
+  if (fsReadRaw(path, cmd, sizeof cmd) > 0 && isSystemUi(cmd)) return;
   appsUnboost();
   errno = 0;
   oldNice = getpriority(PRIO_PROCESS, (id_t)pid);
-  if (errno || setpriority(PRIO_PROCESS, (id_t)pid, -10)) return;
+  if (errno || setpriority(PRIO_PROCESS, (id_t)pid, -5)) return;
   oldIo = syscall(SYS_ioprio_get, 1, pid);
-  syscall(SYS_ioprio_set, 1, pid, 2 << 13);
+  syscall(SYS_ioprio_set, 1, pid, 1 << 13);
   boosted = pid;
-  logSuccess("game process priority raised (nice -10, best-effort high io)");
+  logSuccess("game process priority raised (nice -5, best-effort io)");
 }

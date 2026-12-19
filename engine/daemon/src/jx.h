@@ -101,6 +101,7 @@ long long cpuCurKhz(const Policy *p);
 int cpuTisRead(const Policy *p, Tis *t);
 double cpuTisAvgKhz(const Tis *a, const Tis *b);
 int thrRead(int pid, ThrSnap *s);
+void thrReadTop(int pid, ThrSnap *s, int maxThreads);
 void thrPlaceSample(int pid, PlaceAcc *acc, const CpuTopo *t);
 int procScan(Proc *out, int max);
 
@@ -129,6 +130,16 @@ typedef struct {
   char cpu[6][pathLen], gpu[3][pathLen], bat[pathLen], batCap[pathLen], batStatus[pathLen], zones[200];
   int nCpu, nGpu, cpuShared, gpuShared;
 } Thermal;
+
+typedef struct {
+  int64_t lastSample;
+  int sampleMs;
+  int minSampleMs;
+  int maxSampleMs;
+  double cpuLoad;
+  double memPressure;
+  int adaptive;
+} AdaptiveSampler;
 
 int gpuDiscover(Gpu *g);
 double gpuUtil(Gpu *g);
@@ -272,6 +283,7 @@ typedef struct {
   double gpuUtilSum, gpuFreqPctSum, cluFreqPctSum[maxPolicies], tCpuMax, tGpuMax, tBatMax;
   PlaceAcc place;
   FrameAcc frames;
+  Tis tis[maxPolicies];
 } WinAcc;
 
 typedef struct {
@@ -350,6 +362,7 @@ typedef struct {
   CpuStat stA;
   int64_t stT;
   double stUtil[maxCpus];
+  AdaptiveSampler sampler;
 } Ctx;
 void appsClean(const Ctx *c);
 void appsKeep(const Ctx *c);
@@ -398,6 +411,15 @@ void sesInit(Ctx *c);
 int sesTick(Ctx *c, int64_t now);
 void sesStop(Ctx *c, const char *why);
 void sesSync(Ctx *c, int64_t now);
+
+void samplerInit(Ctx *c);
+int samplerTick(Ctx *c, int64_t now);
+
+int framePaceInit(const char *pkg);
+void framePaceTick(int64_t now);
+void framePaceEnd(void);
+void framePaceSetTargetFps(double fps);
+int framePaceActive(void);
 
 int ipcListen(const char *sockPath);
 int ipcServeOne(int fd, char *(*handler)(const char *req, void *arg), void *arg);

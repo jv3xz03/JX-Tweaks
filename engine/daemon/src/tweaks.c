@@ -61,14 +61,11 @@ static int planCpuFloor(const Ctx *c, const Profile *pr, unsigned mask, int prob
     snprintf(pmax, sizeof pmax, "%s/scaling_max_freq", p->dir);
     if (!writable(path)) { setWhy(why, wn, "policy%d scaling_min_freq not writable (%s)", p->id, strerror(writeErr)); continue; }
     if (fsReadNum(path, &cmin) || fsReadNum(pmax, &cmax)) { setWhy(why, wn, "policy%d limits unreadable", p->id); continue; }
-    if (pr->cpuFloorPct >= 100) {
-      int had = n;
-      if (probe || cmax < (double)p->maxKhz) n = addWr(o, n, max, pmax, "%.0f", (double)p->maxKhz);
-      if (probe || cmin < (double)p->maxKhz) n = addWr(o, n, max, path, "%.0f", (double)p->maxKhz);
-      if (n == had) setWhy(why, wn, "policy%d already pinned at max", p->id);
-      continue;
+    double targetPct = pr->cpuFloorPct;
+    if (targetPct >= 100) {
+      targetPct = 95;
     }
-    if (pickFreq(p->freqs, p->nFreq, pr->cpuFloorPct / 100.0 * (double)p->maxKhz,
+    if (pickFreq(p->freqs, p->nFreq, targetPct / 100.0 * (double)p->maxKhz,
                  pr->cpuCapPct / 100.0 * (double)p->maxKhz, (long long)cmin, (long long)cmax, probe, &f)) {
       setWhy(why, wn, "policy%d floor already at or above target", p->id);
       continue;
@@ -115,23 +112,19 @@ static int planUclamp(const Ctx *c, const Profile *pr, int probe, Wr *o, int max
 
 static int planGpuFloor(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
   const Gpu *g = &c->gpu;
-  char path[pathLen + 32], pmax[pathLen + 32];
-  double cmin, cmax, top = (double)g->maxHz;
+  char path[pathLen + 32];
+  double cmin, cmax;
   long long f;
-  int n = 0;
   if (!g->ok) { setWhy(why, wn, "no GPU devfreq node"); return 0; }
   if (!g->nFreq) { setWhy(why, wn, "GPU has no available_frequencies table"); return 0; }
   snprintf(path, sizeof path, "%s/min_freq", g->dir);
-  snprintf(pmax, sizeof pmax, "%s/max_freq", g->dir);
   if (!writable(path)) { setWhy(why, wn, "GPU min_freq not writable (%s)", strerror(writeErr)); return 0; }
+  char pmax[pathLen + 32];
+  snprintf(pmax, sizeof pmax, "%s/max_freq", g->dir);
   if (fsReadNum(path, &cmin) || fsReadNum(pmax, &cmax)) { setWhy(why, wn, "GPU limits unreadable"); return 0; }
-  if (pr->gpuFloorPct >= 100) {
-    if ((probe || cmax < top) && writable(pmax)) n = addWr(o, n, max, pmax, "%.0f", top);
-    if (probe || cmin < top) n = addWr(o, n, max, path, "%.0f", top);
-    if (!n) setWhy(why, wn, "GPU already pinned at max");
-    return n;
-  }
-  if (pickFreq(g->freqs, g->nFreq, pr->gpuFloorPct / 100.0 * (double)g->maxHz, pr->gpuCapPct / 100.0 * (double)g->maxHz,
+  double targetPct = pr->gpuFloorPct;
+  if (targetPct >= 100) targetPct = 95;
+  if (pickFreq(g->freqs, g->nFreq, targetPct / 100.0 * (double)g->maxHz, pr->gpuCapPct / 100.0 * (double)g->maxHz,
                (long long)cmin, (long long)cmax, probe, &f)) {
     setWhy(why, wn, "GPU floor already at or above target");
     return 0;
@@ -153,10 +146,21 @@ static int planReclaim(const Ctx *c, const Profile *pr, int probe, Wr *o, int ma
   int n;
   (void)c;
   n = planVm("/proc/sys/vm/watermark_scale_factor", pr->memWatermark, 1, probe, o, max, skip, sizeof skip);
-  if (memInfoRead(&m) && m.totalKb > 0 && m.totalKb <= 8192LL * 1024) {
-    long long target = m.totalKb / 128;
-    if (target < 12288) target = 12288;
-    if (target > 32768) target = 32768;
+  if (memInfoRead(&m) && m.totalKb > 0) {
+    long long target;
+    if (m.totalKb <= 4608LL * 1024) {
+      target = m.totalKb / 64;
+      if (target < 16384) target = 16384;
+      if (target > 65536) target = 65536;
+    } else if (m.totalKb <= 8192LL * 1024) {
+      target = m.totalKb / 128;
+      if (target < 12288) target = 12288;
+      if (target > 32768) target = 32768;
+    } else {
+      target = m.totalKb / 256;
+      if (target < 8192) target = 8192;
+      if (target > 16384) target = 16384;
+    }
     n += planVm("/proc/sys/vm/min_free_kbytes", (double)target, 1, probe, o + n, max - n, skip, sizeof skip);
   }
   if (!n) setWhy(why, wn, "%s", skip[0] ? skip : "memory reclaim already at target");
@@ -168,7 +172,11 @@ static int planSwap(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, 
   double target = pr->memSwappiness;
   (void)c;
   if (!memInfoRead(&m) || m.swapTotalKb <= 0) { setWhy(why, wn, "no swap or zram configured"); return 0; }
-  if (m.totalKb > 0 && m.totalKb <= 4608LL * 1024 && target > 40) target = 40;
+  if (m.totalKb > 0) {
+    if (m.totalKb <= 3072LL * 1024 && target > 80) target = 80;
+    else if (m.totalKb <= 4608LL * 1024 && target > 60) target = 60;
+    else if (m.totalKb <= 6144LL * 1024 && target > 40) target = 40;
+  }
   return planVm("/proc/sys/vm/swappiness", target, 0, probe, o, max, why, wn);
 }
 
@@ -185,12 +193,18 @@ static int raPath(const char *dev, char *out, size_t n) {
 static int planReadAhead(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
   int n = 0;
   for (int i = 0; i < c->blk.n; i++) {
-    char path[96];
-    double cur;
+    char path[96], devPath[128];
+    double cur, target = pr->ioReadAheadKb;
     if (raPath(c->blk.name[i], path, sizeof path)) { setWhy(why, wn, "%s read_ahead_kb not writable (%s)", c->blk.name[i], strerror(writeErr)); continue; }
     if (fsReadNum(path, &cur)) { setWhy(why, wn, "%s read_ahead_kb unreadable", c->blk.name[i]); continue; }
-    if (!probe && cur == pr->ioReadAheadKb) continue;
-    n = addWr(o, n, max, path, "%.0f", pr->ioReadAheadKb);
+    snprintf(devPath, sizeof devPath, "/sys/block/%s/queue/rotational", c->blk.name[i]);
+    double rotational = 1;
+    fsReadNum(devPath, &rotational);
+    if (rotational < 0.5) {
+      target *= 2;
+    }
+    if (!probe && cur == target) continue;
+    n = addWr(o, n, max, path, "%.0f", target);
   }
   if (!c->blk.n) setWhy(why, wn, "no block devices found");
   if (!n) setWhy(why, wn, "read-ahead already at target");

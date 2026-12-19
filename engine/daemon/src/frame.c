@@ -242,8 +242,12 @@ int frameSampleSf(const char *pkg, FrameAcc *acc) {
 
 int frameProbe(void) {
   char out[512];
-  char *av[] = { "dumpsys", "SurfaceFlinger", "--list", NULL };
-  return shRun(av, 3000, out, sizeof out) == 0 && out[0];
+  char *av[] = { "dumpsys", "SurfaceFlinger", "--list", NULL, NULL };
+  if (shRun(av, 3000, out, sizeof out) == 0 && out[0]) return 1;
+  av[2] = "--latency";
+  av[3] = "dummy";
+  if (shRun(av, 3000, out, sizeof out) == 0 && out[0]) return 1;
+  return 0;
 }
 
 static int cmpDouble(const void *a, const void *b) {
