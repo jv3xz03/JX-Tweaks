@@ -267,7 +267,7 @@ static void guard(Ctx *c) {
 
 static int applyDirect(Ctx *c) {
   static Wr w[maxWrites];
-  static const int groups[] = { gSoc, gCpuFloor, gTopUclamp, gGpuFloor, gMemReclaim, gMemSwap, gIoReadAhead };
+  static const int groups[] = { gSoc, gCpuFloor, gCpuRate, gTopUclamp, gGpuFloor, gMemReclaim, gMemSwap, gIoReadAhead, gIoSched };
   const char *name = c->ses.cfg.profile;
   const Profile *pr = planProfile(&c->plan, name);
   int level = !strcmp(name, "performance") ? 2 : !c->plan.adaptive;
@@ -276,6 +276,7 @@ static int applyDirect(Ctx *c) {
   for (size_t i = 0; i < sizeof groups / sizeof *groups; i++) {
     int g = groups[i], n;
     if (!c->plan.enabled[g] || !c->supported[g]) continue;
+    if (g == gCpuRate && !strcmp(name, "performance")) continue;
     why[0] = 0;
     n = g == gSoc ? (level ? socPlan(c, level, w, maxWrites) : 0)
                   : twPlan(c, g, pr, ~0u, w, maxWrites, why, sizeof why);

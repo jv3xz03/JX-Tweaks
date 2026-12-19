@@ -24,7 +24,7 @@ Only use that link, or a zip you built yourself from this repository.
 
 ## Features
 
-- Two profiles per game, Balanced and Performance. Both apply the same tunes at game start. Performance locks minimum clocks to 100%. Balanced sets them to 60% and keeps the stock CPU governor.
+- Two profiles per game, Balanced and Performance. Both apply the same tunes at game start. Performance pins CPU and GPU clocks to maximum and sets the performance governor. Balanced sets CPU floors to 60% and keeps the stock CPU governor.
 - WebUI with live readings, per-game settings, an analysis view and a Success/Error log.
 - Per-game Disable Thermal Throttling and Do Not Disturb switches.
 - Per-game Enable Downscaling, from 0.10x to 1.00x in 0.05 steps, through Android's GameManager.

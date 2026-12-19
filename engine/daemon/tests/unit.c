@@ -98,6 +98,7 @@ static void common(const char *man, const char *model, const char *plat, const c
   put("/proc/sys/kernel/random/boot_id", "BOOT-A");
   put("/proc/sys/vm/swappiness", "100");
   put("/proc/sys/vm/watermark_scale_factor", "10");
+  put("/proc/sys/vm/min_free_kbytes", "8192");
   put("/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 1000000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n");
   put("/sys/block/sda/queue/read_ahead_kb", "128");
   put("/sys/block/sda/queue/scheduler", "[none] mq-deadline kyber");
@@ -248,9 +249,11 @@ static void testPlanners(void) {
   n = twPlan(&c, gGpuFloor, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "500000000"), "gpu floor raised to balanced target");
   n = twPlan(&c, gGpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
-  check(n >= 1 && atof(w[n - 1].val) > 500000000.0, "performance gpu floor picks the top table value");
+  check(n == 1 && strstr(w[0].path, "/min_freq") && !strcmp(w[0].val, "680000000"), "performance pins gpu min at max");
   n = twPlan(&c, gTopUclamp, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "40.00"), "uclamp");
+  n = twPlan(&c, gTopUclamp, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "100.00"), "performance uclamp at max");
   n = twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "60"), "swappiness lowered");
   put("/proc/sys/vm/swappiness", "60");
@@ -262,6 +265,8 @@ static void testPlanners(void) {
   check(n == 1 && !strcmp(w[0].val, "40"), "low ram caps swappiness lower");
   put("/proc/sys/vm/swappiness", "60");
   put("/proc/meminfo", "MemTotal: 8000000 kB\nMemFree: 1000000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n");
+  n = twPlan(&c, gMemReclaim, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 2 && !strcmp(w[0].val, "40") && !strcmp(w[1].val, "32768"), "reclaim raises watermark and free-page reserve");
   n = twPlan(&c, gIoSched, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
   check(n == 1 && !strcmp(w[0].val, "mq-deadline"), "io scheduler from available list");
   n = twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
@@ -1056,11 +1061,115 @@ static void testSessionBalancedDirect(void) {
   double low = rdNum("/sys/devices/system/cpu/cpufreq/policy7/scaling_min_freq");
   check(low >= 1800000 && low < 3000000, "balanced floors the cpu near 60 percent, not at the top");
   textIs("/sys/devices/system/cpu/cpufreq/policy7/scaling_governor", "schedutil");
+  check(rdNum("/sys/devices/system/cpu/cpufreq/policy7/schedutil/up_rate_limit_us") == 500,
+        "balanced applies schedutil ramp limit without trials");
+  textIs("/sys/block/sda/queue/scheduler", "mq-deadline");
+  check(rdNum("/proc/sys/vm/min_free_kbytes") == 32768, "balanced keeps a free-page reserve");
   check(rdNum("/proc/sys/vm/swappiness") == 60, "balanced lowers swappiness from the profile");
   leaveGame();
   check(rdNum("/proc/sys/vm/swappiness") == 100, "swappiness restored on exit");
+  check(rdNum("/proc/sys/vm/min_free_kbytes") == 8192, "free-page reserve restored on exit");
   check(!gamesSet(&c.games, "com.example.old", 1, 0, "max", 0), "old max profile is accepted");
   check(!strcmp(gamesFind(&c.games, "com.example.old")->profile, "performance"), "old max profile loads as performance");
+}
+
+static void testSchedulerScenarios(void) {
+  static Wr w[maxWrites];
+  char why[96];
+  int n, bad = 0, gov = 0, lim = 0;
+  fixture(0);
+  ctxInit(&c);
+  put("/proc/meminfo", "MemTotal: 3800000 kB\nMemFree: 300000 kB\nMemAvailable: 700000 kB\nSwapTotal: 4194300 kB\nSwapFree: 1200000 kB\n");
+  put("/proc/sys/vm/swappiness", "100");
+  put("/proc/sys/vm/watermark_scale_factor", "10");
+  put("/proc/sys/vm/min_free_kbytes", "8192");
+  put("/dev/cpuctl/top-app/cpu.uclamp.min", "0.00");
+  for (int k = 0; k < c.topo.nPol; k++) {
+    char p[pathLen + 32];
+    snprintf(p, sizeof p, "%s/scaling_max_freq", c.topo.pol[k].dir);
+    putf(p, "%lld", c.topo.pol[k].freqs[0]);
+  }
+  put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/max_freq", "400000000");
+  put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/min_freq", "285000000");
+  n = twPlan(&c, gSoc, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  for (int i = 0; i < n; i++) {
+    const Policy *p = NULL;
+    for (int k = 0; k < c.topo.nPol; k++)
+      if (!strncmp(w[i].path, c.topo.pol[k].dir, strlen(c.topo.pol[k].dir))) p = &c.topo.pol[k];
+    if (!p) continue;
+    if (strstr(w[i].path, "scaling_governor")) {
+      gov++;
+      if (strcmp(w[i].val, "performance")) bad = 1;
+    }
+    if (strstr(w[i].path, "scaling_max_freq")) {
+      lim++;
+      if (atof(w[i].val) != (double)p->maxKhz) bad = 1;
+    }
+  }
+  check(gov == c.topo.nPol && lim == c.topo.nPol && !bad, "performance pins governor and max on every policy");
+  n = twPlan(&c, gCpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == c.topo.nPol * 2, "performance floor plan pins every policy");
+  n = twPlan(&c, gGpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 2 && !strcmp(w[0].val, "680000000") && !strcmp(w[1].val, "680000000"), "performance raises clamped gpu max and min");
+  n = twPlan(&c, gTopUclamp, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "100.00"), "performance uclamp at max");
+  n = twPlan(&c, gMemReclaim, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 2 && !strcmp(w[0].val, "40") && !strcmp(w[1].val, "29687"), "low ram raises watermark and free-page reserve");
+  n = twPlan(&c, gMemSwap, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "40"), "low ram caps swappiness");
+  n = twPlan(&c, gCpuRate, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == c.topo.nPol && !strcmp(w[0].val, "500"), "schedutil ramp limit planned on every tunable policy");
+  n = twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "32"), "low read-ahead planned");
+  n = twPlan(&c, gIoSched, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 1 && !strcmp(w[0].val, "mq-deadline"), "io scheduler planned");
+  for (int k = 0; k < c.topo.nPol; k++) {
+    char p[pathLen + 32];
+    snprintf(p, sizeof p, "%s/scaling_max_freq", c.topo.pol[k].dir);
+    putf(p, "%lld", c.topo.pol[k].maxKhz);
+  }
+  n = twPlan(&c, gCpuFloor, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == c.topo.nPol, "balanced floors every policy");
+  bad = 0;
+  for (int i = 0; i < n; i++) {
+    const Policy *p = NULL;
+    for (int k = 0; k < c.topo.nPol; k++)
+      if (!strncmp(w[i].path, c.topo.pol[k].dir, strlen(c.topo.pol[k].dir))) p = &c.topo.pol[k];
+    if (!p) continue;
+    double v = atof(w[i].val);
+    if (v < p->maxKhz * 0.6 || v > p->maxKhz * 0.8) bad = 1;
+  }
+  check(!bad, "balanced floors stay inside 60-80 percent");
+  for (int k = 0; k < c.topo.nPol; k++) {
+    char p[pathLen + 64], v[valLen];
+    snprintf(p, sizeof p, "%s/scaling_max_freq", c.topo.pol[k].dir);
+    snprintf(v, sizeof v, "%lld", c.topo.pol[k].maxKhz);
+    put(p, v);
+    snprintf(p, sizeof p, "%s/scaling_min_freq", c.topo.pol[k].dir);
+    put(p, v);
+    snprintf(p, sizeof p, "%s/scaling_governor", c.topo.pol[k].dir);
+    put(p, "performance");
+    snprintf(p, sizeof p, "%s/schedutil/up_rate_limit_us", c.topo.pol[k].dir);
+    put(p, "500");
+  }
+  put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/max_freq", "680000000");
+  put("/sys/class/devfreq/3d00000.qcom,kgsl-3d0/min_freq", "680000000");
+  put("/dev/cpuctl/top-app/cpu.uclamp.min", "100.00");
+  put("/proc/sys/vm/watermark_scale_factor", "40");
+  put("/proc/sys/vm/min_free_kbytes", "29687");
+  put("/proc/sys/vm/swappiness", "40");
+  put("/sys/block/sda/queue/read_ahead_kb", "32");
+  put("/sys/block/sda/queue/scheduler", "mq-deadline");
+  n = 0;
+  n += twPlan(&c, gCpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gGpuFloor, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gTopUclamp, &c.plan.prof[1], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gMemReclaim, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gMemSwap, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gCpuRate, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gIoReadAhead, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  n += twPlan(&c, gIoSched, &c.plan.prof[0], ~0u, w, maxWrites, why, sizeof why);
+  check(n == 0, "applied profile plans no repeated writes");
 }
 
 static void testBatteryProtectRestore(void) {
@@ -1495,6 +1604,7 @@ int main(void) {
   testWrappedLayers();
   testSessionSoc();
   testSessionBalancedDirect();
+  testSchedulerScenarios();
   testBatteryProtectRestore();
   testBackgroundAndTimeline();
   testMemoryRelief();

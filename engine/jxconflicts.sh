@@ -9,7 +9,7 @@
 
 cpuPattern='scaling_(min|max)_freq|scaling_governor|cpufreq/policy|hard_userlimit_(max|min)_cpu_freq|/proc/ppm|/proc/cpufreq|cpu\.uclamp|schedtune|/dev/cpuset|/dev/cpuctl|cpu_boost|sched_(boost|migration_cost|min_granularity|wakeup_granularity)|/eas/enable'
 gpuPattern='devfreq|/kgsl|min_pwrlevel|max_pwrlevel|min_clock_mhz|max_clock_mhz|/proc/gpufreq|power_policy|/ged/'
-memPattern='watermark_scale_factor|vm/swappiness|vfs_cache_pressure|extra_free_kbytes|page-cluster|compaction_proactiveness'
+memPattern='watermark_scale_factor|min_free_kbytes|vm/swappiness|vfs_cache_pressure|extra_free_kbytes|page-cluster|compaction_proactiveness'
 ioPattern='read_ahead_kb|queue/scheduler'
 thermalPattern='thermalservice|thermal-engine|thermald|/sys/class/thermal|mtk_thermal|thermal_'
 dndPattern='zen_mode|set_dnd'

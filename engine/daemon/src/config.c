@@ -165,7 +165,7 @@ static const Key profKeys[] = {
 
 static void setProfileDefaults(Profile *p, const char *name, int level) {
   static const double floorPct[] = { 60, 100 }, capPct[] = { 80, 100 }, rateUs[] = { 500, 500 };
-  static const double uclamp[] = { 40, 40 }, gpuFloor[] = { 60, 100 }, gpuCap[] = { 80, 100 };
+  static const double uclamp[] = { 40, 100 }, gpuFloor[] = { 60, 100 }, gpuCap[] = { 80, 100 };
   static const double watermark[] = { 40, 40 }, swappiness[] = { 60, 60 }, readAhead[] = { 32, 32 };
   memset(p, 0, sizeof *p);
   snprintf(p->name, sizeof p->name, "%s", name);

@@ -61,6 +61,7 @@ def build(kind="qualcomm"):
     put("/proc/sys/kernel/random/boot_id", "E2E-BOOT")
     put("/proc/sys/vm/swappiness", "100")
     put("/proc/sys/vm/watermark_scale_factor", "10")
+    put("/proc/sys/vm/min_free_kbytes", "8192")
     put("/proc/meminfo", "MemTotal: 8000000 kB\nMemAvailable: 3000000 kB\nSwapTotal: 4000000 kB\nSwapFree: 3000000 kB\n")
     if kind == "mediatek":
         policy(0, "0 1 2 3", "500000 1000000 1500000 2000000", 0, False)

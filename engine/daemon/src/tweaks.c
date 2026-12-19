@@ -116,14 +116,21 @@ static int planUclamp(const Ctx *c, const Profile *pr, int probe, Wr *o, int max
 static int planGpuFloor(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
   const Gpu *g = &c->gpu;
   char path[pathLen + 32], pmax[pathLen + 32];
-  double cmin, cmax;
+  double cmin, cmax, top = (double)g->maxHz;
   long long f;
+  int n = 0;
   if (!g->ok) { setWhy(why, wn, "no GPU devfreq node"); return 0; }
   if (!g->nFreq) { setWhy(why, wn, "GPU has no available_frequencies table"); return 0; }
   snprintf(path, sizeof path, "%s/min_freq", g->dir);
   snprintf(pmax, sizeof pmax, "%s/max_freq", g->dir);
   if (!writable(path)) { setWhy(why, wn, "GPU min_freq not writable (%s)", strerror(writeErr)); return 0; }
   if (fsReadNum(path, &cmin) || fsReadNum(pmax, &cmax)) { setWhy(why, wn, "GPU limits unreadable"); return 0; }
+  if (pr->gpuFloorPct >= 100) {
+    if ((probe || cmax < top) && writable(pmax)) n = addWr(o, n, max, pmax, "%.0f", top);
+    if (probe || cmin < top) n = addWr(o, n, max, path, "%.0f", top);
+    if (!n) setWhy(why, wn, "GPU already pinned at max");
+    return n;
+  }
   if (pickFreq(g->freqs, g->nFreq, pr->gpuFloorPct / 100.0 * (double)g->maxHz, pr->gpuCapPct / 100.0 * (double)g->maxHz,
                (long long)cmin, (long long)cmax, probe, &f)) {
     setWhy(why, wn, "GPU floor already at or above target");
@@ -138,6 +145,22 @@ static int planVm(const char *path, double target, int raise, int probe, Wr *o, 
   if (!writable(path) || fsReadNum(path, &cur)) { setWhy(why, wn, "%s not accessible", path); return 0; }
   if (!probe && (raise ? cur >= target : cur <= target)) { setWhy(why, wn, "%s already at target", path); return 0; }
   return addWr(o, 0, max, path, "%.0f", target);
+}
+
+static int planReclaim(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
+  char skip[96] = "";
+  MemInfo m;
+  int n;
+  (void)c;
+  n = planVm("/proc/sys/vm/watermark_scale_factor", pr->memWatermark, 1, probe, o, max, skip, sizeof skip);
+  if (memInfoRead(&m) && m.totalKb > 0 && m.totalKb <= 8192LL * 1024) {
+    long long target = m.totalKb / 128;
+    if (target < 12288) target = 12288;
+    if (target > 32768) target = 32768;
+    n += planVm("/proc/sys/vm/min_free_kbytes", (double)target, 1, probe, o + n, max - n, skip, sizeof skip);
+  }
+  if (!n) setWhy(why, wn, "%s", skip[0] ? skip : "memory reclaim already at target");
+  return n;
 }
 
 static int planSwap(const Ctx *c, const Profile *pr, int probe, Wr *o, int max, char *why, size_t wn) {
@@ -206,7 +229,7 @@ static int plan(const Ctx *c, int g, const Profile *pr, unsigned mask, int probe
     case gCpuRate: return planCpuRate(c, pr, mask, probe, o, max, why, wn);
     case gTopUclamp: return planUclamp(c, pr, probe, o, max, why, wn);
     case gGpuFloor: return planGpuFloor(c, pr, probe, o, max, why, wn);
-    case gMemReclaim: return planVm("/proc/sys/vm/watermark_scale_factor", pr->memWatermark, 1, probe, o, max, why, wn);
+    case gMemReclaim: return planReclaim(c, pr, probe, o, max, why, wn);
     case gMemSwap: return planSwap(c, pr, probe, o, max, why, wn);
     case gIoReadAhead: return planReadAhead(c, pr, probe, o, max, why, wn);
     case gIoSched: return planIoSched(c, pr, probe, o, max, why, wn);
